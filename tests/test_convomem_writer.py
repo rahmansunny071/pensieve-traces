@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -208,3 +209,54 @@ def test_real_teich_redacts_and_ids_unique(tmp_path: Path) -> None:
     assert "jdoe.private@corp-mail.io" not in text
     convs = json.loads(text)["evidence_items"][0]["conversations"]
     assert len({c["id"] for c in convs}) == 2
+
+
+def _conv_texts(conv: dict) -> list[str]:
+    return [m["text"] for m in conv["messages"]]
+
+
+def test_real_teich_one_placeholder_per_value_across_sessions_and_sources(tmp_path: Path) -> None:
+    """One value gets one placeholder in every conversation of a write, whatever its source (#49)."""
+    pytest.importorskip("teich.anonymize")
+    shared_mail = "sam.lee@vexlor-mail.invalid"
+    other_mail = "ana.kim@vexlor-mail.invalid"
+    code = Session(
+        id="code-1",
+        harness="claude-code",
+        cwd="/Users/jdoe/app",
+        started_at=datetime(2026, 1, 1, tzinfo=UTC),
+        messages=[
+            Message(id="m1", role="user", text=f"Mail {shared_mail} about /Users/jdoe/app"),
+            Message(id="m2", role="assistant", text=f"Also {other_mail}."),
+        ],
+    )
+    chat = Session(
+        id="chat-1",
+        harness="claude.ai",
+        started_at=datetime(2026, 1, 2, tzinfo=UTC),
+        messages=[
+            Message(id="m1", role="user", text=f"Is it {shared_mail}? I work in /Users/jdoe/app."),
+            Message(id="m2", role="assistant", text="Yes, in /home/ana/other."),
+        ],
+    )
+    conv_path, _ = write_conversations([code, chat], tmp_path)
+    text = conv_path.read_text()
+    for raw in (shared_mail, other_mail, "jdoe"):
+        assert raw not in text
+    convs = json.loads(text)["evidence_items"][0]["conversations"]
+    assert len(convs) == 2
+    first, second = (_conv_texts(c) for c in convs)
+
+    def placeholders(texts: list[str], pattern: str) -> list[str]:
+        return [p for t in texts for p in re.findall(pattern, t)]
+
+    mail = r"redacted-user\d+@example\.com"
+    code_mails = placeholders(first, mail)
+    chat_mails = placeholders(second, mail)
+    assert len(code_mails) == 2 and len(chat_mails) == 1
+    assert chat_mails[0] == code_mails[0]  # the shared email: one placeholder in both sources
+    assert code_mails[1] != code_mails[0]  # a different email: a different placeholder
+    path = r"/Users/(user\d+)/app"
+    assert placeholders(first, path) == placeholders(second, path)
+    assert len(placeholders(first, path)) == 1
+    assert placeholders(second, r"/home/(user\d+)/other")[0] != placeholders(first, path)[0]
