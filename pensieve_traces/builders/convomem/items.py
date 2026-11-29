@@ -16,8 +16,12 @@ How an item is made (grouping by code, wording by the model):
   code checks each group's indices and its evidence count. The candidates are cut into chunks of
   ``group_chunk``, in input order, and a group never spans a chunk boundary.
 * ``changing_facts``: code only. ``changing_value`` candidates with the same normalized
-  ``subject``, sorted by the timestamp of their first message, equal neighbouring values merged,
-  the latest 6 kept, at least 2 needed. A group with a missing timestamp is dropped.
+  ``subject``, sorted by the timestamp of their first message, neighbouring values that say the
+  same thing merged (equal after normalizing, or the same numbers and one value's other words
+  contained in the other's, so "Lisbon" and "moved to Lisbon last spring" are no change; a negation
+  on one side only is a change), the latest 6 kept, at least 2 needed. A group with a missing
+  timestamp is dropped. A message holding a value that a later one replaced never becomes evidence
+  in another category: candidates drawn from it are dropped (``dropped_replaced_fact``).
 * The model then writes the question and the answer (``items_<category>.txt``). It never writes
   evidence: the evidence messages are the candidates' verbatim messages. Preferences and implicit
   connections answers are rubrics; abstention answers are model-written.
@@ -173,6 +177,7 @@ class Stats:
         0  # user_facts said by the assistant, or assistant_facts by the user
     )
     dropped_chronology: int = 0
+    dropped_replaced_fact: int = 0  # a candidate whose message holds a value later replaced
     dropped_answer_mismatch: int = 0
     dropped_duplicate_question: int = 0
     dropped_answer_in_filler: int = 0
@@ -330,13 +335,45 @@ def _model_groups(
     return out
 
 
-def _changing_groups(run: _Run, candidates: list[Candidate]) -> list[list[Candidate]]:
+# Words that reverse or end a value ("no car", "doesn't own a car", "sold the car"); apostrophes are
+# removed first, so "isn't" is "isnt".
+_NEGATIONS = {
+    *("no", "not", "never", "none", "without", "longer", "cannot", "cant", "wont"),
+    *("dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent", "hasnt", "havent", "hadnt"),
+    *("sold", "quit", "stopped", "left", "ended", "cancelled", "canceled", "gave"),
+}
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _other_words(value: str) -> set[str]:
+    """The words of ``value`` that are not numbers, apostrophes dropped ("isn't" -> "isnt")."""
+    return set(words(_NUMBER.sub(" ", value.replace("'", "").replace("\u2019", ""))))
+
+
+def _same_value(x: str, y: str) -> bool:
+    """Is ``y`` the same value as ``x``, worded differently? Equal after normalizing, or the same
+    numbers and one's other words contained in the other's ("Lisbon" and "moved to Lisbon last
+    spring"). A negation word on one side only ("no car" and "car") is a change."""
+    if norm(x) == norm(y):
+        return True
+    if numbers(x) != numbers(y):
+        return False
+    wx, wy = _other_words(x), _other_words(y)
+    if (wx & _NEGATIONS) != (wy & _NEGATIONS):
+        return False
+    return wx <= wy or wy <= wx
+
+
+def _changing_runs(run: _Run, candidates: list[Candidate]) -> list[list[list[Candidate]]]:
+    """Per subject whose value changed at least once, its values in time order as *runs*: each run
+    is the consecutive candidates that say the same thing (a value stated again before it changed),
+    so the groups have at least two runs. A group with a missing timestamp is dropped."""
     by_subject: dict[str, list[Candidate]] = {}
     for c in candidates:
         key = norm(c.subject or "")
         if c.kind == "changing_value" and key and norm(c.value or ""):
             by_subject.setdefault(key, []).append(c)
-    out: list[list[Candidate]] = []
+    out: list[list[list[Candidate]]] = []
     for group in by_subject.values():
         stamps = [c.timestamps[0] if c.timestamps else None for c in group]
         try:
@@ -346,18 +383,27 @@ def _changing_groups(run: _Run, candidates: list[Candidate]) -> list[list[Candid
         except TypeError:
             run.stats.dropped_chronology += 1
             continue
-        merged: list[Candidate] = []
+        runs: list[list[Candidate]] = []
         for c in ordered:
-            if merged and norm(merged[-1].value or "") == norm(c.value or ""):
-                merged[-1] = c  # same value again is no change; keep the later message
+            if runs and _same_value(runs[-1][-1].value or "", c.value or ""):
+                runs[-1].append(c)  # same value again is no change
             else:
-                merged.append(c)
-        if len(merged) >= 2:
-            out.append(merged[-_MAX_CHANGING:])
+                runs.append([c])
+        if len(runs) >= 2:
+            out.append(runs)
     return out
 
 
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+def _replaced_messages(groups: list[list[list[Candidate]]]) -> set[tuple[str, str]]:
+    """(conversation id, message id) of every message that holds a value a later one replaced:
+    every candidate of every run but the last, including a value that was stated again."""
+    return {
+        (c.conversation_id, mid)
+        for runs in groups
+        for r in runs[:-1]
+        for c in r
+        for mid in c.message_ids
+    }
 
 
 def _has_value(answer: str, value: str) -> bool:
@@ -492,11 +538,23 @@ def build_items(
     run = _Run(client, sessions, cache_dir, stats)
     items: list[EvidenceItem] = []
     seen_questions: set[str] = set()
+    runs_by_subject = _changing_runs(run, candidates)
+    merged = [[r[-1] for r in runs] for runs in runs_by_subject]  # a repeated value: the later one
+    replaced = _replaced_messages(runs_by_subject)
+    # A fact a later conversation replaced is not current: it is never evidence outside changing_facts.
+    stale = {
+        id(c)
+        for c in candidates
+        if c.kind != "changing_value"
+        and any((c.conversation_id, m) in replaced for m in c.message_ids)
+    }
+    stats.dropped_replaced_fact += len(stale)
     for category, (_, counts) in CATEGORIES.items():
         if category == "changing_facts":
-            groups = _changing_groups(run, candidates)
+            groups = [g[-_MAX_CHANGING:] for g in merged]
         else:
             pool = [c for c in candidates if c.kind in _POOLS[category]]
+            pool = [c for c in pool if id(c) not in stale]
             groups = _model_groups(run, category, pool, group_chunk) if pool else []
         for group in groups:
             evidence = _evidence_of(group)
