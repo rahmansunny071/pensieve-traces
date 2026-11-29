@@ -52,7 +52,10 @@ from pensieve_traces.redact import (
     prepare_for_output,
 )
 from pensieve_traces.writers import convomem, sts
-from pensieve_traces.writers.convomem import sessions_to_conversations_with_ids
+from pensieve_traces.writers.convomem import (
+    DuplicateSessionIdError,
+    sessions_to_conversations_with_ids,
+)
 
 # Every writer has this signature; add one entry per ``--to`` target.
 Writer = Callable[..., None]
@@ -597,7 +600,13 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         args.func(args)
-    except (CliError, ClaudeCodeParseError, ClaudeAiParseError, OSError) as exc:
+    except (
+        CliError,
+        ClaudeCodeParseError,
+        ClaudeAiParseError,
+        DuplicateSessionIdError,
+        OSError,
+    ) as exc:
         print(f"pensieve-traces: error: {exc}", file=sys.stderr)
         return 1
     return 0
