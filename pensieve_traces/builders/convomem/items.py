@@ -28,7 +28,9 @@ validator and convomem-arena require; checked before any wording call); evidence
 message of its conversation; chronology of changing facts; the answer of a changing fact contains
 its last value (numbers compared as numbers, so "$1,500" holds 1500); no question duplicates an earlier kept one; no other conversation gives the answer
 away (convomem-arena's ``check_filler``, see ``_text.py``); and, with ``verify=True``, a model
-answers the question from the evidence conversations only and a judge prompt (copied from
+answers the question from the evidence conversations only (for ``preferences`` and
+``implicit_connections``, whose "questions" are requests, it replies to the request as the
+assistant, with ``verify_respond.txt``, written for this repo) and a judge prompt (copied from
 ConvoMem's ``AnsweringEvaluation.scala``) must say RIGHT. Abstention passes when the model
 abstains.
 
@@ -108,6 +110,7 @@ ITEM_PROMPT_FILES = (
     *(f"group_{c}.txt" for c in _POOLS),
     *(f"items_{c}.txt" for c in CATEGORIES),
     "verify_answer.txt",
+    "verify_respond.txt",
     "judge_default.txt",
     "judge_rubric.txt",
     "judge_user_facts_single.txt",
@@ -394,6 +397,12 @@ def _judge_file(item: EvidenceItem) -> str:
     return "judge_rubric.txt" if item.category in _RUBRIC_CATEGORIES else "judge_default.txt"
 
 
+def _verify_file(item: EvidenceItem) -> str:
+    """Rubric-graded items are requests to the assistant, so the model replies to them; every other
+    category answers a question about the person."""
+    return "verify_respond.txt" if item.category in _RUBRIC_CATEGORIES else "verify_answer.txt"
+
+
 def _verified(run: _Run, item: EvidenceItem) -> bool:
     wanted = set(item.conversation_ids)
     blocks = []
@@ -401,9 +410,7 @@ def _verified(run: _Run, item: EvidenceItem) -> bool:
         lines = "\n".join(f"{m['speaker']}: {m['text']}" for m in run.messages[cid])
         blocks.append(f"Conversation {n}:\n{lines}")
     answered = run.ask(
-        _fill(
-            _load("verify_answer.txt"), conversations="\n\n".join(blocks), question=item.question
-        ),
+        _fill(_load(_verify_file(item)), conversations="\n\n".join(blocks), question=item.question),
         json_reply=False,
     )
     if not answered or not isinstance(answered[0], str):

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- ConvoMem builder: verification of `preferences` and `implicit_connections` items, whose "questions" are requests, has the model reply to the request as the assistant (new prompt `verify_respond.txt`, written for this repo and MIT-licensed) instead of answering a question about the person; the rubric judge is unchanged and every other category keeps `verify_answer.txt` (#92).
 - Licensed under MIT (new `LICENSE`); the ConvoMem prompt files adapted from Salesforce ConvoMem stay under Apache-2.0 with their headers. `NOTICE` states the split, `pyproject.toml` declares `license = "MIT AND Apache-2.0"` and ships `LICENSE`, `NOTICE` and the Apache-2.0 text as license files, and the README and docs home page have a License section.
 - Factory skills synced to amplifactory v0.17.0: the `factory` skill runs in GitHub Copilot as well as Claude Code (new "Models" section in `CLAUDE.md`), merge gates watch the PR head commit's run and retarget stacked PRs first, an opt-in Copilot merge hook (`merge_hook.py`), and the new opt-in `factory-ci` skill for a local CI runner pool.
 
