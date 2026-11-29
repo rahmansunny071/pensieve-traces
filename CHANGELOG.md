@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `convert --to sts` is all or nothing: a failure leaves no new files (only this run's temporary files are removed, existing files are never touched), and session ids that differ only in case are refused; the writer-level redaction test uses an anonymizer that changes values, and the entry-point test reads the installed metadata. `is_error` stays dropped (STS has no field for it) (#36).
 - Licensed under MIT (new `LICENSE`); the ConvoMem prompt files adapted from Salesforce ConvoMem stay under Apache-2.0 with their headers. `NOTICE` states the split, `pyproject.toml` declares `license = "MIT AND Apache-2.0"` and ships `LICENSE`, `NOTICE` and the Apache-2.0 text as license files, and the README and docs home page have a License section.
 - Factory skills synced to amplifactory v0.17.0: the `factory` skill runs in GitHub Copilot as well as Claude Code (new "Models" section in `CLAUDE.md`), merge gates watch the PR head commit's run and retarget stacked PRs first, an opt-in Copilot merge hook (`merge_hook.py`), and the new opt-in `factory-ci` skill for a local CI runner pool.
 
