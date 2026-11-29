@@ -69,6 +69,36 @@ def test_clean_dataset_passes(ds: Path) -> None:
     assert check_dataset(ds) == []
 
 
+@pytest.mark.parametrize("value", ["rubric", "exact"])
+def test_valid_grading_passes(ds: Path, value: str) -> None:
+    f = ds / EV / "user_evidence/1_evidence/me.json"
+    edit(f, lambda d: d["evidence_items"][0].update(grading=value))
+    assert check_dataset(ds) == []
+
+
+@pytest.mark.parametrize("value", ["Rubric", "", None, 3, ["rubric"], "gold"])
+def test_invalid_grading_is_a_problem(ds: Path, value) -> None:
+    f = ds / EV / "user_evidence/1_evidence/me.json"
+    edit(f, lambda d: d["evidence_items"][0].update(grading=value))
+    (p,) = check_dataset(ds)
+    assert p.item == 0 and "grading" in p.reason
+
+
+def test_an_item_without_grading_passes(ds: Path) -> None:
+    f = ds / EV / "user_evidence/1_evidence/me.json"
+    edit(f, lambda d: d["evidence_items"][0].pop("grading"))
+    assert check_dataset(ds) == []
+
+
+def test_two_personas_in_one_dataset_pass(ds: Path, tmp_path_factory) -> None:
+    dataset.write_dataset(
+        ds, [item("user_facts", ["e"])], CONVS, None, persona="alex", topics_by_conversation=None
+    )
+    assert check_dataset(ds) == []
+    assert (ds / EV / "user_evidence/1_evidence/alex.json").is_file()
+    assert (ds / "core_benchmark/filler_conversations/alex.json").is_file()
+
+
 def test_missing_evidence_text(ds: Path) -> None:
     f = ds / EV / "user_evidence/1_evidence/me.json"
     edit(f, lambda d: d["evidence_items"][0]["message_evidences"][0].update(text="edited"))
