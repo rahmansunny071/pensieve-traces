@@ -24,6 +24,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from pensieve_traces import upload as hub_upload
+from pensieve_traces._version import __version__
 from pensieve_traces.builders.convomem import (
     build_items,
     extract_candidates,
@@ -499,6 +500,7 @@ def _build_convomem(args: argparse.Namespace) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pensieve-traces")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     conv = sub.add_parser("convert", help="convert session traces to a shareable format")
     conv.add_argument(
