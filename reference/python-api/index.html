@@ -1233,7 +1233,7 @@
 </tr>
 <tr>
 <td>ConvoMem builder</td>
-<td><code>pensieve_traces.builders.convomem</code>: <code>extract_candidates</code>, <code>build_items</code>, <code>dataset</code>; each session id may appear once (<code>ValueError</code> otherwise), and a window whose reply is unparseable or cannot be cached fails alone</td>
+<td><code>pensieve_traces.builders.convomem</code>: <code>extract_candidates</code>, <code>build_items</code> (<code>categories=</code> builds a subset; a question is deduplicated only among the chosen categories), <code>dataset</code> (<code>write_dataset(..., persona=)</code> for one evidence and filler file per person, <code>EvidenceItem.grading</code>); each session id may appear once (<code>ValueError</code> otherwise), and a window whose reply is unparseable or cannot be cached fails alone</td>
 <td><a href="../../getting-started/convomem-dataset/">Build a ConvoMem dataset</a></td>
 </tr>
 <tr>
