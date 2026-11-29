@@ -173,25 +173,70 @@ def _convert(args: argparse.Namespace) -> None:
     for session in sessions:
         if not _SAFE_ID.fullmatch(session.id):
             raise CliError(f"session id {session.id!r} cannot be used as a file name")
+    clashes = sorted({k for k, n in Counter(s.id.casefold() for s in sessions).items() if n > 1})
+    if clashes:
+        # Ids that differ only in case name one file on case-insensitive filesystems.
+        raise CliError(
+            f"session ids that differ only in case would overwrite each other: {', '.join(clashes)}"
+        )
     out_dir = Path(args.out)
     _check_out_dir(input_path, out_dir)
+    _write_sts_all(args, sessions, out_dir)
+
+
+def _part_path(out_dir: Path, session_id: str) -> Path:
+    """A not-yet-existing temporary name in ``out_dir`` (never a user's file)."""
+    n = 0
+    while True:
+        path = out_dir / f".{session_id}.jsonl.{n}.part"
+        if not path.exists():
+            return path
+        n += 1
+
+
+def _write_sts_all(args: argparse.Namespace, sessions: list[Session], out_dir: Path) -> None:
+    """Write every session, all or nothing.
+
+    Each session goes to a temporary ``.part`` file first; the final ``<id>.jsonl`` names are
+    only written (``os.replace``) once every session succeeded. On failure only the files this
+    run created are removed, so files already in ``out_dir`` are never deleted or replaced.
+    """
+    created_dir = not out_dir.exists()
     out_dir.mkdir(parents=True, exist_ok=True)
     writer = WRITERS[args.to]
-    for session in sessions:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
+    parts: list[tuple[Path, Path]] = []
+    try:
+        for session in sessions:
+            part = _part_path(out_dir, session.id)
+            parts.append((part, out_dir / f"{session.id}.jsonl"))
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                try:
+                    writer(
+                        session,
+                        part,
+                        redact=not args.no_redact,
+                        include_sidechains=args.include_sidechains,
+                    )
+                except RedactionUnavailableError as exc:
+                    raise CliError(
+                        f"{exc}; or pass --no-redact to write unredacted output"
+                    ) from exc
+            for w in caught:
+                print(f"pensieve-traces: warning: {w.message}", file=sys.stderr)
+        for part, final in parts:
+            os.replace(part, final)
+    except BaseException:
+        for part, _ in parts:
+            part.unlink(missing_ok=True)
+        if created_dir:
             try:
-                writer(
-                    session,
-                    out_dir / f"{session.id}.jsonl",
-                    redact=not args.no_redact,
-                    include_sidechains=args.include_sidechains,
-                )
-            except RedactionUnavailableError as exc:
-                raise CliError(f"{exc}; or pass --no-redact to write unredacted output") from exc
-        for w in caught:
-            print(f"pensieve-traces: warning: {w.message}", file=sys.stderr)
-        print(out_dir / f"{session.id}.jsonl")
+                out_dir.rmdir()  # only if empty: never removes anything else
+            except OSError:
+                pass
+        raise
+    for _, final in parts:
+        print(final)
 
 
 def _check_convomem(args: argparse.Namespace) -> None:

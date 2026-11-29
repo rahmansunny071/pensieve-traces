@@ -7,7 +7,7 @@ description: "STS, ConvoMem conversations and the ConvoMem dataset layout."
 
 ## STS
 
-[STS](https://huggingface.co/docs/hub/main/en/session-traces-format) is the Hugging Face Session Trace Simple Format: one JSONL file per session, named `<session id>.jsonl`, viewable on the Hub as an [agent trace](https://huggingface.co/docs/hub/main/en/agent-traces). Write it with `pensieve-traces convert --to sts` ([Claude Code](../getting-started/claude-code.md), [claude.ai](../getting-started/claude-ai.md)); the options and the fields STS has no place for are listed there. `convert` writes the header key `pensieveRedacted` (`true` when redaction ran, `false` with `--no-redact`), which [`upload`](../guides/uploading.md) checks. Exports from claude.ai carry `harness: "claude.ai"` in the header.
+[STS](https://huggingface.co/docs/hub/main/en/session-traces-format) is the Hugging Face Session Trace Simple Format: one JSONL file per session, named `<session id>.jsonl`, viewable on the Hub as an [agent trace](https://huggingface.co/docs/hub/main/en/agent-traces). Write it with `pensieve-traces convert --to sts` ([Claude Code](../getting-started/claude-code.md), [claude.ai](../getting-started/claude-ai.md)); the options and the fields STS has no place for (including `is_error`, so a failed tool result looks like any other) are listed there. `convert` writes all sessions or none: if one fails, no new file is left behind and files already in `--out` are not touched; session ids that differ only in case are refused. `convert` writes the header key `pensieveRedacted` (`true` when redaction ran, `false` with `--no-redact`), which [`upload`](../guides/uploading.md) checks. Exports from claude.ai carry `harness: "claude.ai"` in the header.
 
 ## ConvoMem conversations
 
