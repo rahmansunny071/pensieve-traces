@@ -335,8 +335,19 @@ def _model_groups(
     return out
 
 
-_NEGATIONS = {"no", "not", "never", "none", "without", "longer", "dont", "isnt", "cannot"}
+# Words that reverse or end a value ("no car", "doesn't own a car", "sold the car"); apostrophes are
+# removed first, so "isn't" is "isnt".
+_NEGATIONS = {
+    *("no", "not", "never", "none", "without", "longer", "cannot", "cant", "wont"),
+    *("dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent", "hasnt", "havent", "hadnt"),
+    *("sold", "quit", "stopped", "left", "ended", "cancelled", "canceled", "gave"),
+}
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _other_words(value: str) -> set[str]:
+    """The words of ``value`` that are not numbers, apostrophes dropped ("isn't" -> "isnt")."""
+    return set(words(_NUMBER.sub(" ", value.replace("'", "").replace("\u2019", ""))))
 
 
 def _same_value(x: str, y: str) -> bool:
@@ -347,21 +358,22 @@ def _same_value(x: str, y: str) -> bool:
         return True
     if numbers(x) != numbers(y):
         return False
-    wx, wy = set(words(_NUMBER.sub(" ", x))), set(words(_NUMBER.sub(" ", y)))
+    wx, wy = _other_words(x), _other_words(y)
     if (wx & _NEGATIONS) != (wy & _NEGATIONS):
         return False
     return wx <= wy or wy <= wx
 
 
-def _changing_merged(run: _Run, candidates: list[Candidate]) -> list[list[Candidate]]:
-    """Per subject, the changing values in time order with repeats merged, for subjects whose value
-    changed at least once (so at least two entries). A group with a missing timestamp is dropped."""
+def _changing_runs(run: _Run, candidates: list[Candidate]) -> list[list[list[Candidate]]]:
+    """Per subject whose value changed at least once, its values in time order as *runs*: each run
+    is the consecutive candidates that say the same thing (a value stated again before it changed),
+    so the groups have at least two runs. A group with a missing timestamp is dropped."""
     by_subject: dict[str, list[Candidate]] = {}
     for c in candidates:
         key = norm(c.subject or "")
         if c.kind == "changing_value" and key and norm(c.value or ""):
             by_subject.setdefault(key, []).append(c)
-    out: list[list[Candidate]] = []
+    out: list[list[list[Candidate]]] = []
     for group in by_subject.values():
         stamps = [c.timestamps[0] if c.timestamps else None for c in group]
         try:
@@ -371,21 +383,26 @@ def _changing_merged(run: _Run, candidates: list[Candidate]) -> list[list[Candid
         except TypeError:
             run.stats.dropped_chronology += 1
             continue
-        merged: list[Candidate] = []
+        runs: list[list[Candidate]] = []
         for c in ordered:
-            if merged and _same_value(merged[-1].value or "", c.value or ""):
-                merged[-1] = c  # same value again is no change; keep the later message
+            if runs and _same_value(runs[-1][-1].value or "", c.value or ""):
+                runs[-1].append(c)  # same value again is no change
             else:
-                merged.append(c)
-        if len(merged) >= 2:
-            out.append(merged)
+                runs.append([c])
+        if len(runs) >= 2:
+            out.append(runs)
     return out
 
 
-def _replaced_messages(merged: list[list[Candidate]]) -> set[tuple[str, str]]:
-    """(conversation id, message id) of every message that holds a value a later one replaced."""
+def _replaced_messages(groups: list[list[list[Candidate]]]) -> set[tuple[str, str]]:
+    """(conversation id, message id) of every message that holds a value a later one replaced:
+    every candidate of every run but the last, including a value that was stated again."""
     return {
-        (c.conversation_id, mid) for group in merged for c in group[:-1] for mid in c.message_ids
+        (c.conversation_id, mid)
+        for runs in groups
+        for r in runs[:-1]
+        for c in r
+        for mid in c.message_ids
     }
 
 
@@ -521,8 +538,9 @@ def build_items(
     run = _Run(client, sessions, cache_dir, stats)
     items: list[EvidenceItem] = []
     seen_questions: set[str] = set()
-    merged = _changing_merged(run, candidates)
-    replaced = _replaced_messages(merged)
+    runs_by_subject = _changing_runs(run, candidates)
+    merged = [[r[-1] for r in runs] for runs in runs_by_subject]  # a repeated value: the later one
+    replaced = _replaced_messages(runs_by_subject)
     # A fact a later conversation replaced is not current: it is never evidence outside changing_facts.
     stale = {
         id(c)
