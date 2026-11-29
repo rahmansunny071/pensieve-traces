@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import sys
@@ -619,3 +620,158 @@ def test_escape_then_address_dot_key_assignment_is_left_to_the_anonymizer():
     out = redact_session(_session_with(text), fake).messages[0].text
     assert out == text
     assert fake.map == {}
+
+
+# -- metadata normalization (#25) -----------------------------------------------------------
+# teich recurses only into str, list and dict, so tuples, sets and non-JSON values in metadata
+# are normalized to JSON types first. Synthetic values only.
+
+NORM_EMAIL = "jdoe@vexlor-mail.io"
+
+
+def _norm_session(session_meta: dict[str, Any], message_meta: dict[str, Any]) -> Session:
+    s = load_session()
+    s.metadata = session_meta
+    s.messages = s.messages[:1]
+    s.messages[0].metadata = message_meta
+    return s
+
+
+def _norm_metadata() -> tuple[dict[str, Any], dict[str, Any]]:
+    import datetime
+
+    session_meta = {
+        "a": (NORM_EMAIL,),
+        "b": {"inner": ("x", (NORM_EMAIL, 1)), "keep": 3},
+        "c": {"sam.lee@vexlor-mail.io", NORM_EMAIL},
+        "d": frozenset({NORM_EMAIL}),
+        "e": datetime.datetime(2026, 1, 2, 3, 4, 5),
+        "f": f"contact {NORM_EMAIL}".encode(),
+        ("t", "k"): "tuple key",
+    }
+    message_meta = {"m": (NORM_EMAIL, [(NORM_EMAIL,)]), "n": {NORM_EMAIL}}
+    return session_meta, message_meta
+
+
+def test_normalize_stub_redacts_tuples_sets_and_non_json_values():
+    session_meta, message_meta = _norm_metadata()
+    s = _norm_session(session_meta, message_meta)
+    out = redact_session(s, StubAnonymizer())
+    dumped = out.to_json()
+    assert "jdoe" not in dumped
+    assert isinstance(out.metadata["a"], list) and len(out.metadata["a"]) == 1
+    assert out.metadata["b"]["keep"] == 3
+    assert isinstance(out.metadata["c"], list) and len(out.metadata["c"]) == 2
+    assert isinstance(out.metadata["d"], list)
+    assert out.metadata["e"] == "2026-01-02 03:04:05"
+    assert isinstance(out.metadata["f"], str)
+    assert all(isinstance(k, str) for k in out.metadata)
+    assert isinstance(out.messages[0].metadata["m"][1][0], list)
+    json.loads(dumped)  # everything is JSON typed now
+
+
+def test_normalize_does_not_mutate_the_input_session():
+    session_meta, message_meta = _norm_metadata()
+    s = _norm_session(session_meta, message_meta)
+    snapshot = copy.deepcopy((s.metadata, s.messages[0].metadata))
+    redact_session(s, StubAnonymizer())
+    assert s.metadata == snapshot[0]
+    assert s.messages[0].metadata == snapshot[1]
+    assert isinstance(s.metadata["a"], tuple)
+    assert isinstance(s.metadata["c"], set)
+    assert isinstance(s.messages[0].metadata["m"], tuple)
+
+
+def test_normalize_sets_are_sorted_lists_even_with_mixed_members():
+    out = redact_session(
+        _norm_session({"s": {3, 1, 2}, "mixed": {"b", 2, "a", None}}, {}), StubAnonymizer()
+    )
+    assert out.metadata["s"] == [1, 2, 3]
+    assert len(out.metadata["mixed"]) == 4
+    again = redact_session(_norm_session({"mixed": {None, "a", 2, "b"}}, {}), StubAnonymizer())
+    assert again.metadata["mixed"] == out.metadata["mixed"]
+
+
+def test_normalize_json_typed_metadata_gives_the_same_result_as_before():
+    meta = {
+        "contact": f"mail {NORM_EMAIL} now",
+        "n": [1, 2.5, True, None, {"deep": [f"jdoe {NORM_EMAIL}", {"k": "v"}]}],
+        3: "int key",
+    }
+    s = _norm_session(meta, {"x": [{"y": NORM_EMAIL}]})
+    spy = StubAnonymizer()
+    out = redact_session(s, spy)
+    assert spy.seen_values[0] == meta  # the anonymizer sees the equal, JSON-typed value
+    assert list(spy.seen_values[0]) == list(meta)  # key order kept
+    ref = StubAnonymizer()
+    expected = ref.anonymize_value(copy_of(meta))
+    assert out.metadata == expected
+    assert out.messages[0].metadata == StubAnonymizer().anonymize_value({"x": [{"y": NORM_EMAIL}]})
+
+
+def copy_of(value: Any) -> Any:
+    import copy
+
+    return copy.deepcopy(value)
+
+
+def test_normalize_key_collision_raises_instead_of_dropping_data():
+    class K:
+        def __str__(self) -> str:
+            return "dup"
+
+    s = _norm_session({"dup": "a", K(): "b"}, {})
+    with pytest.raises(ValueError, match="collide"):
+        redact_session(s, StubAnonymizer())
+
+
+def test_normalize_recursion_error_propagates_instead_of_returning_unredacted():
+    loop: list[Any] = [NORM_EMAIL]
+    loop.append(loop)
+    s = _norm_session({"loop": loop}, {})
+    with pytest.raises(RecursionError):
+        redact_session(s, StubAnonymizer())
+    deep: Any = NORM_EMAIL
+    for _ in range(sys.getrecursionlimit() * 2):
+        deep = (deep,)
+    with pytest.raises(RecursionError):
+        redact_session(_norm_session({}, {"deep": deep}), StubAnonymizer())
+
+
+def test_normalize_prepare_for_output_covers_tuples():
+    s = _norm_session({"a": (NORM_EMAIL,)}, {})
+    out = prepare_for_output(s, anonymizer=StubAnonymizer())
+    assert "jdoe" not in out.to_json()
+
+
+def test_real_teich_normalizes_tuples_sets_and_non_json_values(real_session):
+    session_meta, message_meta = _norm_metadata()
+    s = _norm_session(session_meta, message_meta)
+    snapshot = copy.deepcopy((s.metadata, s.messages[0].metadata))
+    out = redact_session(s)
+    dumped = out.to_json()
+    assert "vexlor-mail.io" not in dumped
+    assert "jdoe" not in dumped
+    assert isinstance(out.metadata["a"], list) and "@" in out.metadata["a"][0]
+    assert isinstance(out.metadata["c"], list) and len(out.metadata["c"]) == 2
+    assert isinstance(out.messages[0].metadata["m"], list)
+    assert s.metadata == snapshot[0] and s.messages[0].metadata == snapshot[1]
+
+
+def test_real_teich_json_typed_metadata_unchanged_by_normalization(real_session):
+    pytest.importorskip("teich.anonymize")
+    from teich.anonymize import TraceAnonymizer
+
+    meta = {"k": [f"mail {NORM_EMAIL}", {"n": 1, "ok": True}], "plain": "text"}
+    s = _norm_session(copy_of(meta), {})
+    out = redact_session(s)
+    ref = TraceAnonymizer()
+    # reference: the guard-free teich result for a value that has no trailing-period email
+    assert out.metadata == ref.anonymize_value(copy_of(meta))
+
+
+def test_real_teich_redacts_an_email_inside_a_tuple_key(real_session):
+    s = _norm_session({("t", NORM_EMAIL): "v"}, {})
+    out = redact_session(s)
+    assert "vexlor-mail.io" not in out.to_json()
+    assert list(s.metadata) == [("t", NORM_EMAIL)]
