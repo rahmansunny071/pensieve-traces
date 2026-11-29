@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check-convomem` also checks each conversation's `messages` and each message's `speaker` and `text` (evidence and filler files), mirrors convomem-arena's `evidence_speaker_mismatch`, rejects `01_evidence` folders, and reports deeply nested JSON as a problem instead of a traceback; the main-path test asserts real `build convomem` output passes (#71).
 - `convert --to sts` is all or nothing: a failure leaves no new files (only this run's temporary files are removed, existing files are never touched), and session ids that differ only in case are refused; the writer-level redaction test uses an anonymizer that changes values, and the entry-point test reads the installed metadata. `is_error` stays dropped (STS has no field for it) (#36).
 - CI runs `mkdocs build --strict` on every pull request (new job "Docs build" in `ci.yml`), so a broken docs link fails before merge instead of at deploy; `CLAUDE.md`'s checks list gains the matching step (#83).
 - Claude Code reader: a last line that is not valid JSON (a session still being written, or a truncated file) is skipped with one warning naming the file and line instead of stopping `convert` and `build convomem` for the whole folder; invalid JSON on any earlier line still raises (#98).
