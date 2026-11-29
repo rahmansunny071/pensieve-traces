@@ -42,7 +42,8 @@ Usage contract
 Errors
     :class:`ClaudeCodeParseError` (a ``ValueError`` with ``path`` and ``line``) is raised for
     bad JSON, non-object lines, and kept records with the wrong structure, including bad or
-    timezone-naive timestamps and malformed ``usage``. A message id that two different
+    timezone-naive timestamps and malformed ``usage`` (a non-object ``usage``, a count that is not
+    an integer, or a negative count). A message id that two different
     records of one session produce (in one file, or across the files merged by
     :func:`read_project`; only crafted input does this, e.g. a record whose uuid is literally
     ``x#0`` next to a multi-part record ``x``) also raises it, naming the later record's file
@@ -319,6 +320,8 @@ class _FileParser:
                 n = 0
             if isinstance(n, bool) or not isinstance(n, int):
                 raise self.fail(f"usage.{src} is not an integer")
+            if n < 0:
+                raise self.fail(f"usage.{src} is negative")
             counts[dst] = n
         return Usage(**counts)
 
