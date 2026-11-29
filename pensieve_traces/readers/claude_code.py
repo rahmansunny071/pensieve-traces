@@ -42,7 +42,17 @@ Usage contract
 Errors
     :class:`ClaudeCodeParseError` (a ``ValueError`` with ``path`` and ``line``) is raised for
     bad JSON, non-object lines, and kept records with the wrong structure, including bad or
-    timezone-naive timestamps and malformed ``usage``.
+    timezone-naive timestamps and malformed ``usage``. A message id that two different
+    records of one session produce (in one file, or across the files merged by
+    :func:`read_project`; only crafted input does this, e.g. a record whose uuid is literally
+    ``x#0`` next to a multi-part record ``x``) also raises it, naming the later record's file
+    and line in ``path``/``line`` and the earlier file and line in the reason.
+
+    The one exception is the last non-empty line of a file: if it is not valid JSON (a
+    session still being written, or a file cut short by a crash or a copy; also a cut inside a
+    multi-byte character), it is skipped with a :class:`UserWarning` that names the file and
+    line and never quotes the line. Invalid JSON on any earlier line still raises, and a last
+    line that parses but has the wrong shape still raises.
 """
 
 from __future__ import annotations
@@ -50,6 +60,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import warnings
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -98,6 +109,7 @@ class _ParsedFile:
     title: str | None = None
     messages: list[Message] = field(default_factory=list)
     record_uuids: list[str] = field(default_factory=list)  # parallel to messages
+    record_lines: list[int] = field(default_factory=list)  # parallel to messages
     kept_uuids: set[str] = field(default_factory=set)  # every kept record uuid
     # uuid -> parentUuid of records that yield no message (dropped types and empty records).
     links: dict[str, str | None] = field(default_factory=dict)
@@ -107,6 +119,10 @@ class _ParsedFile:
 
 def _join(parts: list[str]) -> str:
     return "\n\n".join(parts)
+
+
+class _TruncatedLine(ClaudeCodeParseError):
+    """A line that is not valid JSON; skipped only when it is the last non-empty line."""
 
 
 class _FileParser:
@@ -119,6 +135,7 @@ class _FileParser:
         self._seen_ids: set[str] = set()
         self._pending: list[tuple[Message, Usage | None]] = []
         self._record_uuids: list[str] = []
+        self._record_lines: list[int] = []
         self._links: dict[str, str | None] = {}
         self._usage_records: list[_UsageRecord] = []
 
@@ -126,14 +143,35 @@ class _FileParser:
         return ClaudeCodeParseError(self.path, self.line, reason)
 
     def parse(self) -> _ParsedFile:
+        bad_tail: _TruncatedLine | None = None
         with open(self.path, "rb") as fh:
             for self.line, raw in enumerate(fh, start=1):
                 try:
                     text = raw.decode("utf-8")
                 except UnicodeDecodeError as exc:
-                    raise self.fail(f"invalid UTF-8: {exc.reason}") from exc
-                if text.strip():
+                    text = None
+                    failure = _TruncatedLine(self.path, self.line, f"invalid UTF-8: {exc.reason}")
+                    failure.__cause__ = exc
+                if text is not None and not text.strip():
+                    continue
+                if bad_tail is not None:
+                    # Not the last line: the file is corrupt.
+                    raise ClaudeCodeParseError(
+                        bad_tail.path, bad_tail.line, bad_tail.reason
+                    ) from bad_tail.__cause__
+                if text is None:
+                    bad_tail = failure
+                    continue
+                try:
                     self._record(text)
+                except _TruncatedLine as exc:
+                    bad_tail = exc
+        if bad_tail is not None:
+            warnings.warn(
+                f"{self.path}:{bad_tail.line}: skipped the last line, which is not valid JSON "
+                "(a session still being written, or a truncated file)",
+                stacklevel=2,
+            )
         for msg, usage in self._pending:
             if msg.request_id is None:
                 msg.usage = usage  # no requestId: keeps its own record's usage
@@ -144,6 +182,7 @@ class _FileParser:
             self.parsed.session_id = self._session_id
         self.parsed.messages = [m for m, _ in self._pending]
         self.parsed.record_uuids = self._record_uuids
+        self.parsed.record_lines = self._record_lines
         return self.parsed
 
     # -- records ---------------------------------------------------------
@@ -152,7 +191,7 @@ class _FileParser:
         try:
             rec = json.loads(raw)
         except (ValueError, RecursionError) as exc:
-            raise self.fail(f"invalid JSON: {exc}") from exc
+            raise _TruncatedLine(self.path, self.line, f"invalid JSON: {exc}") from exc
         if not isinstance(rec, dict):
             raise self.fail("line is not a JSON object")
         rtype = rec.get("type")
@@ -232,6 +271,7 @@ class _FileParser:
             msg = Message(id=mid, parent_id=prev, **common, **kwargs)
             self._pending.append((msg, usage if msg.role is Role.ASSISTANT else None))
             self._record_uuids.append(uuid)
+            self._record_lines.append(self.line)
             prev = mid
 
     def _link(self, rec: dict[str, Any]) -> None:
@@ -413,17 +453,29 @@ def _build_session(session_id: str, files: list[_ParsedFile]) -> Session:
     messages: list[Message] = []
     records: list[_UsageRecord] = []
     seen: set[str] = set()
+    origin: dict[str, tuple[Path, int]] = {}  # message id -> (file, line) of its record
     links: dict[str, str | None] = {}
     for parsed in files:
         for uuid, parent in parsed.links.items():
             links.setdefault(uuid, parent)
         records.extend(r for r in parsed.usage_records if r.uuid not in seen)
-        for msg, uuid in zip(parsed.messages, parsed.record_uuids, strict=True):
+        for msg, uuid, line in zip(
+            parsed.messages, parsed.record_uuids, parsed.record_lines, strict=True
+        ):
             if uuid in seen:
                 logger.debug(
                     "%s: skipping message %r of repeated uuid %r", parsed.path, msg.id, uuid
                 )
                 continue
+            if msg.id in origin:
+                other_path, other_line = origin[msg.id]
+                raise ClaudeCodeParseError(
+                    parsed.path,
+                    line,
+                    f"message id {msg.id!r} collides with a message from a different record in "
+                    f"{other_path} (line {other_line})",
+                )
+            origin[msg.id] = (parsed.path, line)
             messages.append(msg)
         seen |= parsed.kept_uuids
     if len(files) > 1:

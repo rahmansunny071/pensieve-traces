@@ -198,13 +198,21 @@ def test_ai_title_requires_string(tmp_path):
 # -- errors --------------------------------------------------------------------------------
 
 
-def test_truncated_line_reports_path_and_line():
+def test_truncated_last_line_fixture_warns_with_path_and_line():
     path = FIX / "blank_truncated.jsonl"
+    with pytest.warns(UserWarning) as rec:
+        s = read_session(path)
+    assert f"{path}:3:" in str(rec[0].message)
+    assert [m.id for m in s.messages] == ["u1"]
+
+
+def test_truncated_line_in_the_middle_reports_path_and_line(tmp_path):
+    path = write_lines(tmp_path, json.dumps(user_rec("u1")), "{cut", json.dumps(user_rec("u2")))
     with pytest.raises(ClaudeCodeParseError) as ei:
         read_session(path)
     assert ei.value.path == str(path)
-    assert ei.value.line == 3
-    assert f"{path}:3" in str(ei.value)
+    assert ei.value.line == 2
+    assert f"{path}:2" in str(ei.value)
     assert isinstance(ei.value, ValueError)
 
 
@@ -237,7 +245,8 @@ def test_truncated_line_reports_path_and_line():
     ],
 )
 def test_malformed_records_raise_parse_error(tmp_path, record, fragment):
-    p = write_lines(tmp_path, json.dumps(user_rec("ok")), record)
+    # A last line that is not valid JSON is skipped, so a good line follows the bad one.
+    p = write_lines(tmp_path, json.dumps(user_rec("ok")), record, json.dumps(user_rec("ok2")))
     with pytest.raises(ClaudeCodeParseError, match=fragment) as ei:
         read_session(p)
     assert ei.value.line == 2
@@ -246,7 +255,7 @@ def test_malformed_records_raise_parse_error(tmp_path, record, fragment):
 
 def test_invalid_utf8_raises_parse_error(tmp_path):
     p = tmp_path / "bad.jsonl"
-    p.write_bytes(b'{"type": "x"}\n\xff\xfe\n')
+    p.write_bytes(b'{"type": "x"}\n\xff\xfe\n{"type": "x"}\n')
     with pytest.raises(ClaudeCodeParseError) as ei:
         read_session(p)
     assert ei.value.line == 2
@@ -382,6 +391,27 @@ def test_cross_file_repeated_record_skips_all_derived_messages(tmp_path):
     assert [(m.id, m.text) for m in s.messages] == [("u1", "hi")]
 
 
+def test_cross_file_message_id_collision_raises(tmp_path):
+    blocks = [{"type": "tool_result", "tool_use_id": "c"}] * 2  # record "x" -> x#0 and x
+    write_lines(
+        tmp_path,
+        json.dumps(user_rec("x", sessionId="S", message={"content": blocks})),
+        name="a.jsonl",
+    )
+    write_lines(
+        tmp_path,
+        json.dumps(user_rec("y", sessionId="S")),
+        json.dumps(user_rec("x#0", sessionId="S")),
+        name="b.jsonl",
+    )
+    with pytest.raises(ClaudeCodeParseError) as ei:
+        read_project(tmp_path)
+    err = ei.value
+    assert (Path(err.path).name, err.line) == ("b.jsonl", 2)
+    assert "'x#0'" in err.reason and "a.jsonl" in err.reason and "line 1" in err.reason
+    assert "a.jsonl" in str(err) and "b.jsonl" in str(err)
+
+
 def test_usage_not_double_counted_across_merged_files(tmp_path):
     def rec(uuid, out, ts):
         r = asst_rec(uuid, usage={"output_tokens": out}, requestId="r", sessionId="S", timestamp=ts)
@@ -480,7 +510,9 @@ def test_read_project_is_not_recursive_and_ignores_other_files(tmp_path):
 
 def test_read_project_propagates_errors_with_path_and_line(tmp_path):
     write_lines(tmp_path, json.dumps(user_rec("a")), name="good.jsonl")
-    bad = write_lines(tmp_path, json.dumps(user_rec("b")), "{broken", name="zbad.jsonl")
+    bad = write_lines(
+        tmp_path, json.dumps(user_rec("b")), "{broken", json.dumps(user_rec("c")), name="zbad.jsonl"
+    )
     with pytest.raises(ClaudeCodeParseError) as ei:
         read_project(tmp_path)
     assert (ei.value.path, ei.value.line) == (str(bad), 2)
@@ -706,3 +738,69 @@ def test_parent_resolved_across_files_of_one_session(tmp_path):
     write_lines(tmp_path, *_dump(*side), name="agent-x.jsonl")
     (s,) = read_project(tmp_path)
     assert _parents(s) == {"u1": None, "a1": "u1", "s1": "a1"}
+
+
+# -- truncated last line -------------------------------------------------------------------
+
+TRUNCATED = '{"type": "user", "uuid": "u9", "message": {"content": "private-tail'
+
+
+def test_truncated_last_line_is_skipped_with_warning(tmp_path):
+    p = write_lines(tmp_path, json.dumps(user_rec("u1")), json.dumps(asst_rec("a1")), TRUNCATED)
+    with pytest.warns(UserWarning) as rec:
+        s = read_session(p)
+    assert [m.id for m in s.messages] == ["u1", "a1"]
+    assert len(rec) == 1
+    text = str(rec[0].message)
+    assert str(p) in text and ":3:" in text
+    assert "private-tail" not in text
+
+
+def test_truncated_last_line_then_blank_lines(tmp_path):
+    p = tmp_path / "s.jsonl"
+    p.write_text(json.dumps(user_rec("u1")) + "\n" + TRUNCATED + "\n\n  \n", encoding="utf-8")
+    with pytest.warns(UserWarning, match=":2:"):
+        s = read_session(p)
+    assert [m.id for m in s.messages] == ["u1"]
+
+
+def test_truncated_middle_line_still_raises(tmp_path):
+    p = write_lines(tmp_path, json.dumps(user_rec("u1")), TRUNCATED, json.dumps(asst_rec("a1")))
+    with pytest.raises(ClaudeCodeParseError, match="invalid JSON") as ei:
+        read_session(p)
+    assert ei.value.line == 2 and ei.value.path == str(p)
+
+
+def test_truncated_middle_line_before_blank_then_record_raises(tmp_path):
+    p = write_lines(tmp_path, TRUNCATED, "", json.dumps(user_rec("u1")))
+    with pytest.raises(ClaudeCodeParseError) as ei:
+        read_session(p)
+    assert ei.value.line == 1
+
+
+def test_last_line_cut_inside_a_multibyte_character_is_skipped(tmp_path):
+    p = tmp_path / "s.jsonl"
+    cut = json.dumps(user_rec("u2", message={"content": "caf\u00e9"}), ensure_ascii=False)
+    p.write_bytes(json.dumps(user_rec("u1")).encode() + b"\n" + cut.encode()[:-8] + b"\xc3")
+    with pytest.warns(UserWarning, match=":2:"):
+        s = read_session(p)
+    assert [m.id for m in s.messages] == ["u1"]
+
+
+def test_last_line_with_bad_shape_still_raises(tmp_path):
+    p = write_lines(tmp_path, json.dumps(user_rec("u1")), '"text"')
+    with pytest.raises(ClaudeCodeParseError, match="not a JSON object"):
+        read_session(p)
+
+
+def test_complete_file_gives_no_warning(tmp_path, recwarn):
+    read_session(write_lines(tmp_path, json.dumps(user_rec("u1"))))
+    assert not recwarn.list
+
+
+def test_read_project_keeps_other_sessions_when_one_is_truncated(tmp_path):
+    write_lines(tmp_path, json.dumps(user_rec("u1", sessionId="s1")), name="s1.jsonl")
+    write_lines(tmp_path, json.dumps(user_rec("u2", sessionId="s2")), TRUNCATED, name="s2.jsonl")
+    with pytest.warns(UserWarning, match="s2.jsonl:2:"):
+        sessions = read_project(tmp_path)
+    assert sorted(s.id for s in sessions) == ["s1", "s2"]
