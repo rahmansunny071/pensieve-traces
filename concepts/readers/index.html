@@ -1306,10 +1306,10 @@
 </code></pre></div>
 <ul>
 <li>Sessions have <code>harness="claude.ai"</code> and come back in file order. There is no model name or token usage in the export.</li>
-<li>Text is built from the <code>content</code> blocks (the top-level <code>text</code> is unreliable). A human turn becomes a user message; each <code>injected_prompt_block</code> (system notes such as the memory header) becomes its own <code>is_meta</code> message. An assistant turn with interleaved thinking, tool calls and results is split, in order, into assistant and tool messages.</li>
-<li>Branches (edited or regenerated turns): only the path to the latest message is kept, and <code>Session.metadata["dropped_branch_messages"]</code> counts the rest.</li>
-<li>Attached files and images become placeholders such as <code>[attached: name.pdf]</code>. Attachment text is dropped unless you pass <code>include_attachments=True</code>. Web results, image galleries and local resources in tool output are summarised in one line, not copied as JSON.</li>
-<li>Malformed input raises <code>ClaudeAiParseError</code> with the file path and a location such as <code>conversations[3].chat_messages[7]</code>. The reader does no redaction, and injected prompt text, thinking and tool output stay in the sessions, so redact before sharing.</li>
+<li>Text is built from the <code>content</code> blocks (the top-level <code>text</code> is unreliable; it is used only when a message has no <code>content</code> key at all). A human turn becomes a user message; each <code>injected_prompt_block</code> (system notes such as the memory header) becomes its own <code>is_meta</code> message. An assistant turn with interleaved thinking, tool calls and results is split, in order, into assistant and tool messages.</li>
+<li>Branches (edited or regenerated turns): only the path to the latest message is kept, and <code>Session.metadata["dropped_branch_messages"]</code> counts the rest. If no message in a conversation has a <code>parent_message_uuid</code> key, the messages are chained in file order instead.</li>
+<li>Attached files and images become placeholders such as <code>[attached: name.pdf]</code> (one per file: a <code>files[]</code> entry for a file that an image or document block already covers adds none). Attachment text is dropped unless you pass <code>include_attachments=True</code>. Web results, image galleries and local resources in tool output are summarised in one line, not copied as JSON.</li>
+<li>Malformed input raises <code>ClaudeAiParseError</code> (including the downloaded <code>.zip</code> itself, which must be unzipped first) with the file path and a location such as <code>conversations[3].chat_messages[7]</code>. The reader does no redaction, and injected prompt text, thinking and tool output stay in the sessions, so redact before sharing.</li>
 </ul>
 
 
