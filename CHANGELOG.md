@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Redaction replaces an email address next to a literal backslash escape (`\n`, `\r` or `\t`, two characters), such as `mail a@b.invalid\n` in truncated JSON tool arguments or `notes\nsam@b.invalid` in text (teich 0.3.8 skips any address in a segment with a backslash), with the same placeholder as the bare address, in every field and in the non-JSON arguments fallback; Windows paths and other text are unchanged byte for byte (`_EmailPeriodGuard` in `redact.py`); docs and pinned coverage rows updated (#24).
 - Licensed under MIT (new `LICENSE`); the ConvoMem prompt files adapted from Salesforce ConvoMem stay under Apache-2.0 with their headers. `NOTICE` states the split, `pyproject.toml` declares `license = "MIT AND Apache-2.0"` and ships `LICENSE`, `NOTICE` and the Apache-2.0 text as license files, and the README and docs home page have a License section.
 - Factory skills synced to amplifactory v0.17.0: the `factory` skill runs in GitHub Copilot as well as Claude Code (new "Models" section in `CLAUDE.md`), merge gates watch the PR head commit's run and retarget stacked PRs first, an opt-in Copilot merge hook (`merge_hook.py`), and the new opt-in `factory-ci` skill for a local CI runner pool.
 

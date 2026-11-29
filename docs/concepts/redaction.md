@@ -22,11 +22,11 @@ copy = redact_session(session)  # scrubbed deep copy, input untouched
 
 ## What redaction covers on chat content
 
-teich was tuned on coding sessions. Measured on `redact_session` (teich 0.3.8, the version `uv.lock` pins, plus a small pre-pass that also replaces an email address directly followed by a period) on a synthetic claude.ai-style chat (`tests/fixtures/redact/chat_pii_session.json`), pinned by `tests/test_redact_chat_coverage.py` so a teich upgrade that changes coverage shows up as a test change:
+teich was tuned on coding sessions. Measured on `redact_session` (teich 0.3.8, the version `uv.lock` pins, plus a small pre-pass that also replaces an email address directly followed by a period, or next to a literal backslash-`n`, `r` or `t` escape) on a synthetic claude.ai-style chat (`tests/fixtures/redact/chat_pii_session.json`), pinned by `tests/test_redact_chat_coverage.py` so a teich upgrade that changes coverage shows up as a test change:
 
 | Kind | Replaced |
 |---|---|
-| email address, also when followed by `.`, `.)`, `."`, a curly quote, `!`, `?`, `:` or `;` | yes |
+| email address, also when followed by `.`, `.)`, `."`, a curly quote, `!`, `?`, `:` or `;`, and next to a literal `\n`, `\r` or `\t` (two characters, as in truncated JSON tool arguments) | yes |
 | dashed SSN-style number (`987-65-4320`) | yes |
 | street address after "I live at" | yes |
 | 10-digit phone after a phrase like "Call me at" | yes |
@@ -39,4 +39,4 @@ teich was tuned on coding sessions. Measured on `redact_session` (teich 0.3.8, t
 | health detail | no |
 | money amount | no |
 
-Not covered: an address followed by a period and then a letter, digit, `-`, `_`, `%` or `+` with no space (`name@host.invalid.I will`, `.5`, `.2024`, `.-x`), which teich also misses. Phone and address matching depends on the surrounding phrasing (teich 0.3.8 replaces an address only after phrases like "I live at" or "address:"; "My address is …", "Send it to …" and "Deliver to …" are left as is). Redaction does not catch chat personal data in general: review claude.ai traces before sharing them.
+Not covered: an address with `=` right before it and a literal escape next to it (`email=a@b.invalid\n`; teich's key=value rules apply instead); an address followed by a period and then a letter, digit, `-`, `_`, `%` or `+` with no space (`name@host.invalid.I will`, `.5`, `.2024`, `.-x`), which teich also misses. Phone and address matching depends on the surrounding phrasing (teich 0.3.8 replaces an address only after phrases like "I live at" or "address:"; "My address is …", "Send it to …" and "Deliver to …" are left as is). Redaction does not catch chat personal data in general: review claude.ai traces before sharing them.
