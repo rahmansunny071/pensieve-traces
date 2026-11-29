@@ -26,21 +26,71 @@ def strip_think(reply: str) -> str:
     return _THINK.sub("", reply, count=1).strip()
 
 
+def _as_list(data: Any) -> list[Any] | None:
+    """A list as is, or the list in a one-key object whose value is a list; else ``None``."""
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict) and len(data) == 1:
+        (value,) = data.values()
+        if isinstance(value, list):
+            return value
+    return None
+
+
+def _last_list_in(text: str) -> list[Any] | None:
+    """The last JSON list (or one-list object) embedded in ``text``, or ``None``.
+
+    Tries ``json.JSONDecoder().raw_decode`` at each ``[`` or ``{``. A value that decodes is skipped
+    as a whole, so a list nested in a larger value is never taken on its own. Later values win,
+    because models sometimes repeat the prompt's example before their answer.
+    """
+    decoder = json.JSONDecoder()
+    found: list[Any] | None = None
+    i = 0
+    while i < len(text):
+        if text[i] not in "[{":
+            i += 1
+            continue
+        try:
+            value, end = decoder.raw_decode(text, i)
+        except ValueError:
+            i += 1
+            continue
+        candidate = _as_list(value)
+        if candidate is not None:
+            found = candidate
+        i = end
+    return found
+
+
 def parse_reply(reply: str) -> list[Any]:
-    """Tolerant parse: drop a leading <think> block and one code fence, accept a list or a
-    one-list-value object. Raises ``ValueError``/``TypeError`` for anything else."""
+    """Tolerant parse of a model reply into a list.
+
+    Drops a leading ``<think>`` block and one code fence, then:
+
+    * a reply that is JSON is accepted as a list, or as an object whose only value is a list;
+      any other JSON raises ``TypeError``;
+    * a reply that is not JSON, because the model wrapped it in prose, yields the *last* JSON list
+      (or one-list object) found inside it, including one in a fenced code block. If there is none,
+      the original ``json.JSONDecodeError`` (a ``ValueError``) is raised.
+
+    Pure-JSON replies parse exactly as before.
+    """
     text = strip_think(reply)
     fence = _FENCE.match(text)
     if fence:
         text = fence.group(1).strip()
-    data = json.loads(text)
-    if isinstance(data, dict):
-        if len(data) != 1 or not isinstance(next(iter(data.values())), list):
-            raise TypeError("reply object is not a single list")
-        data = next(iter(data.values()))
-    if not isinstance(data, list):
-        raise TypeError("reply is not a list")
-    return data
+    try:
+        data = json.loads(text)
+    except ValueError:
+        found = _last_list_in(text)
+        if found is None:
+            raise
+        return found
+    found = _as_list(data)
+    if found is None:
+        raise TypeError("reply is not a list or a single-list object")
+    return found
 
 
 def open_cache_dir(cache_dir: str | os.PathLike[str] | None) -> Path | None:
