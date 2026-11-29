@@ -26,3 +26,9 @@ None. Upstream: the backslash skip is a teich false negative for literal escapes
 
 ## Size estimate
 S
+
+## Implementation notes
+
+- Built as `_EMAIL_ESCAPE` / `_replace_escape` in the `_EmailPeriodGuard` of `pensieve_traces/redact.py` (PR #107): an address directly before or after a literal `\n`, `\r` or `\t` goes to the anonymizer bare, escapes kept. teich skips any address whose neighbour is a backslash or whose whitespace segment contains one, so "address before `\n`" (the issue's example) leaks as well as "after".
+- Code review: no blockers. One improvement fixed cheaply in the PR because it made redaction weaker than teich alone: an address followed by `=` (`\njdoe@corp.io.password=secret`, the key reads as part of the domain) is left to teich. Docstrings updated.
+- Not fixed (over-redaction only, no leak): an address-like token after an escape can be redacted in part (`\nx@a.bb.com_x`), and `C:\Users\tom@host.invalid` reads `\t` as an escape. Upstream: report the backslash skip to teich.

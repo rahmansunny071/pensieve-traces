@@ -566,3 +566,13 @@ def test_real_teich_email_next_to_a_literal_escape():
     assert out.messages[0].tool_calls[0].arguments == truncated.replace(addr, placeholder)
     keep = r"C:\new\tools\a.txt and C:\temp\jdoe@host.invalid"
     assert redact_session(_session_with(keep), anon).messages[0].text == keep
+
+
+def test_escape_then_address_dot_key_assignment_is_left_to_the_anonymizer():
+    # "addr.password=secret": the key reads as part of the domain; hiding it behind a placeholder
+    # would stop teich's assignment rules from seeing a sensitive key name.
+    fake = FakeTeich()
+    text = "x\\n" + ADDR + ".password=hunter2xyz"
+    out = redact_session(_session_with(text), fake).messages[0].text
+    assert out == text
+    assert fake.map == {}

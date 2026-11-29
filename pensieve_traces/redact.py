@@ -7,7 +7,8 @@ redaction cannot run.
 
 teich 0.3.8 leaves an email address unredacted when a period follows it directly (``mail a@b.invalid.``);
 :class:`_EmailPeriodGuard` closes that gap before teich runs, with the same placeholder as the bare
-address. Redaction is best-effort pattern matching: review anything before you publish it. It was tuned
+address. The same guard redacts an address next to a literal backslash escape (``\\n``, ``\\r``, ``\\t``),
+which teich skips. Redaction is best-effort pattern matching: review anything before you publish it. It was tuned
 on coding sessions and misses much chat personal data (see the docs page "Redaction and privacy", docs/concepts/redaction.md).
 """
 
@@ -97,7 +98,13 @@ class _EmailPeriodGuard:
         after, addr = (m[1] or "", m[2] or m[3])
         # Same rule as _replace: leave KEY=value assignments and anything teich would not read as
         # exactly one address to teich's own rules, unchanged.
-        if "=" in addr or not _TEICH_EMAIL.fullmatch(addr):
+        # A following "=" (``addr.password=secret``: the key reads as part of the domain) is left to
+        # teich as well, so its assignment rules still see the key name.
+        if (
+            "=" in addr
+            or not _TEICH_EMAIL.fullmatch(addr)
+            or m.string[m.end() : m.end() + 1] == "="
+        ):
             return m[0]
         return after + self._inner.anonymize_text(addr)
 
@@ -172,8 +179,9 @@ def redact_session(session: Session, anonymizer: Anonymizer | None = None) -> Se
     included), ``reasoning``, tool-call arguments and ``metadata`` values. Ids, ``ToolCall.name``,
     ``harness``, ``model``, timestamps, usage, roles and boolean flags are left as they are.
 
-    Text goes through :class:`_EmailPeriodGuard` first, so an email followed directly by a period
-    (which teich 0.3.8 misses) is replaced with the bare address's placeholder.
+    Text goes through :class:`_EmailPeriodGuard` first, so an email followed directly by a period,
+    or next to a literal ``\\n``, ``\\r`` or ``\\t`` escape (which teich 0.3.8 misses), is replaced
+    with the bare address's placeholder.
 
     With ``anonymizer=None`` a fresh teich ``TraceAnonymizer`` is built per call, so placeholders
     are consistent within the session. Sharing one injected anonymizer across sessions links
