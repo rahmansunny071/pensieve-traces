@@ -39,6 +39,8 @@ VALUES = {
     "email_question": "sam.lee@vexlor-mail.invalid",
     "email_colon": "sam.lee@vexlor-mail.invalid",
     "email_semicolon": "sam.lee@vexlor-mail.invalid",
+    "email_after_escape": "sam.lee@vexlor-mail.invalid",
+    "email_before_escape": "sam.lee@vexlor-mail.invalid",
 }
 
 EXPECTED_COVERAGE = {
@@ -51,6 +53,8 @@ EXPECTED_COVERAGE = {
     "email_question": True,
     "email_colon": True,
     "email_semicolon": True,
+    "email_after_escape": True,  # literal backslash-n (two characters) next to the address
+    "email_before_escape": True,
     "ssn_dashed": True,
     "phone_call_me_at_10_digit": True,
     "address_after_i_live_at": True,
@@ -90,6 +94,8 @@ def test_trailing_period_email_gets_the_bare_address_placeholder() -> None:
     assert redacted["email_period"] == f"Mail {placeholder}."
     assert redacted["email_period_paren"] == f"(contact {placeholder}.)"
     assert redacted["email_curly_quote"] == f"She wrote \u201c{placeholder}.\u201d"
+    assert redacted["email_after_escape"] == f"Notes\\n{placeholder}\\nthanks"
+    assert redacted["email_before_escape"] == f"Mail {placeholder}\\n"
 
 
 @pytest.mark.parametrize(

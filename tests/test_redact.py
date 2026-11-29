@@ -367,13 +367,18 @@ _TRAIL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._%+'-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9
 
 class FakeTeich:
     """Mimics teich 0.3.8: lower-cased address map, ``@example.com`` left alone, and no match
-    when the address is followed by a period (the bug the guard compensates for)."""
+    when the address is followed by a period, or sits in a whitespace-delimited segment with a
+    backslash (the bugs the guard compensates for)."""
 
     def __init__(self) -> None:
         self.map: dict[str, str] = {}
 
     def anonymize_text(self, text: str) -> str:
         def sub(m: re.Match[str]) -> str:
+            start = max(text.rfind(c, 0, m.start()) for c in " \t\r\n\"'<>")
+            ends = [i for i in (text.find(c, m.end()) for c in " \t\r\n\"'<>") if i >= 0]
+            if "\\" in text[start + 1 : min(ends) if ends else len(text)]:
+                return m[0]
             if text[m.end() : m.end() + 1] == "." and not text[m.end() + 1 : m.end() + 2].isalnum():
                 return m[0]
             addr = m[0].lower()
@@ -519,6 +524,102 @@ def test_value_keys_not_rewritten_without_an_email_period():
     s.metadata = {"password": "p", "nested": {"data": "d"}}
     redact_session(s, Spy())
     assert seen[0] == {"password": "p", "nested": {"data": "d"}}
+
+
+def test_fake_alone_misses_an_address_next_to_a_literal_escape_like_teich():
+    for text in (f"a\\n{ADDR}", f"{ADDR}\\n b", f"x\\t{ADDR}"):
+        assert FakeTeich().anonymize_text(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "mail {a}\\n",  # the issue's truncated-JSON shape
+        "a\\n{a}",
+        "a\\n{a}\\nb",
+        "x\\t{a} y",
+        "{a}\\t",
+        "a\\r\\n{a}",
+        "a\\\\n{a}",  # escaped backslash, then n
+        "a\\n{a}.",
+        "{a}.\\n",
+        "a\\n{a} b {a}",
+    ],
+)
+def test_email_next_to_a_literal_escape_is_redacted_and_escape_kept(text):
+    fake = FakeTeich()
+    out = redact_session(_session_with(text.format(a=ADDR)), fake).messages[0].text
+    assert ADDR not in out
+    assert out == text.format(a=fake.map[ADDR])  # one placeholder, everything else byte-identical
+
+
+def test_email_with_and_without_escape_share_one_placeholder():
+    fake = FakeTeich()
+    out = redact_session(_session_with(f"{ADDR} x", f"a\\n{ADDR}", f"{ADDR}\\n"), fake)
+    assert len(fake.map) == 1
+    assert out.messages[0].text.count(fake.map[ADDR]) == 3
+
+
+def test_text_without_such_an_email_is_unchanged_byte_for_byte():
+    fake = FakeTeich()
+    text = (
+        r"C:\new\tools\a.txt C:\temp\jdoe@host.invalid x\ny \t z "
+        r"password=P@ssw0rd.!x\n a@b\n"
+    )
+    out = redact_session(_session_with(text), fake).messages[0].text
+    assert out == text
+    assert fake.map == {}
+
+
+def test_escape_email_in_every_field_and_arguments():
+    fake = FakeTeich()
+    truncated = '{"command": "mail ' + ADDR + "\\n"
+    s = _session_with(f"t\\n{ADDR}")
+    s.title = f"title\\n{ADDR}"
+    s.messages[0].reasoning = f"r {ADDR}\\n"
+    s.metadata = {"k": [f"a\\t{ADDR}"], f"key\\n{ADDR}": "v"}
+    s.messages[0].metadata = {"m": f"{ADDR}\\n"}
+    s.messages[0].tool_calls = [
+        ToolCall(id="c1", name="Bash", arguments=truncated),
+        # valid JSON whose string value holds a literal backslash-n after json.loads
+        ToolCall(id="c2", name="Bash", arguments=json.dumps({"cmd": f"echo\\n{ADDR}"})),
+    ]
+    before = s.to_dict()
+    out = redact_session(s, fake)
+    assert s.to_dict() == before
+    assert ADDR not in out.to_json()
+    assert set(fake.map) == {ADDR}
+    assert out.messages[0].tool_calls[0].arguments == truncated.replace(ADDR, fake.map[ADDR])
+
+
+def test_real_teich_email_next_to_a_literal_escape():
+    pytest.importorskip("teich.anonymize")
+    from teich.anonymize import TraceAnonymizer
+
+    addr = "jdoe@vexlor-mail.invalid"
+    anon = TraceAnonymizer()
+    placeholder = anon.anonymize_text(addr)
+    assert placeholder != addr
+    truncated = '{"command": "mail ' + addr + "\\n"
+    for text in (f"a\\n{addr}", f"{addr}\\n", f"x\\t{addr}.", f"a\\r\\n{addr}\\nb"):
+        out = redact_session(_session_with(text), anon).messages[0].text
+        assert out == text.replace(addr, placeholder)
+    s = _session_with("plain")
+    s.messages[0].tool_calls = [ToolCall(id="c1", name="Bash", arguments=truncated)]
+    out = redact_session(s, anon)
+    assert out.messages[0].tool_calls[0].arguments == truncated.replace(addr, placeholder)
+    keep = r"C:\new\tools\a.txt and C:\temp\jdoe@host.invalid"
+    assert redact_session(_session_with(keep), anon).messages[0].text == keep
+
+
+def test_escape_then_address_dot_key_assignment_is_left_to_the_anonymizer():
+    # "addr.password=secret": the key reads as part of the domain; hiding it behind a placeholder
+    # would stop teich's assignment rules from seeing a sensitive key name.
+    fake = FakeTeich()
+    text = "x\\n" + ADDR + ".password=hunter2xyz"
+    out = redact_session(_session_with(text), fake).messages[0].text
+    assert out == text
+    assert fake.map == {}
 
 
 # -- metadata normalization (#25) -----------------------------------------------------------

@@ -7,7 +7,8 @@ redaction cannot run.
 
 teich 0.3.8 leaves an email address unredacted when a period follows it directly (``mail a@b.invalid.``);
 :class:`_EmailPeriodGuard` closes that gap before teich runs, with the same placeholder as the bare
-address. Redaction is best-effort pattern matching: review anything before you publish it. It was tuned
+address. The same guard redacts an address next to a literal backslash escape (``\\n``, ``\\r``, ``\\t``),
+which teich skips. Redaction is best-effort pattern matching: review anything before you publish it. It was tuned
 on coding sessions and misses much chat personal data (see the docs page "Redaction and privacy", docs/concepts/redaction.md).
 """
 
@@ -57,6 +58,17 @@ _EMAIL_DOT = re.compile(
     r"(?<![A-Za-z0-9._%+-])([A-Za-z0-9][A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]*"
     r"@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)(\.+)(?![.A-Za-z0-9_%+-])"
 )
+# An address next to a literal backslash escape (``\n``, ``\r`` or ``\t``, two characters), before or
+# after it. teich skips a match whose neighbouring character is a backslash or whose whitespace-
+# delimited segment contains one (``_looks_like_non_email_reference``), and the escape's letter is
+# itself a valid local-part character, so ``\njdoe@x.invalid`` and ``jdoe@x.invalid\n`` both survive.
+# The address alone is handed to teich. The lookahead is teich's boundary, so ``.com`` stays part of
+# the domain; a period after the address is the job of ``_EMAIL_DOT``.
+_ADDR = r"[A-Za-z0-9][A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*"
+_EMAIL_ESCAPE = re.compile(
+    rf"((?:\\[nrt])+)({_ADDR})(?![A-Za-z0-9_%+-])"  # after an escape
+    rf"|(?<![A-Za-z0-9._%+-])({_ADDR})(?=\\[nrt])"  # before an escape
+)
 # teich's own email pattern (without its lookbehind/lookahead), to check a candidate is exactly one.
 _TEICH_EMAIL = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
@@ -64,11 +76,12 @@ _TEICH_EMAIL = re.compile(
 
 
 class _EmailPeriodGuard:
-    """Wraps an anonymizer so an email directly followed by ``.`` is redacted too.
+    r"""Wraps an anonymizer so an email directly followed by ``.``, or next to a literal
+    ``\n``, ``\r`` or ``\t`` escape (two characters), is redacted too.
 
     Each such address is handed to the wrapped anonymizer on its own (exactly what teich matches
     without the period), so it gets the same placeholder as the bare address anywhere in the
-    session, and across sessions that share the wrapped anonymizer. The dots are kept.
+    session, and across sessions that share the wrapped anonymizer. The dots and escapes are kept.
     """
 
     def __init__(self, inner: Anonymizer) -> None:
@@ -77,7 +90,23 @@ class _EmailPeriodGuard:
     def _pre(self, text: str) -> str:
         if "@" not in text:
             return text
+        if "\\" in text:
+            text = _EMAIL_ESCAPE.sub(self._replace_escape, text)
         return _EMAIL_DOT.sub(self._replace, text)
+
+    def _replace_escape(self, m: re.Match[str]) -> str:
+        after, addr = (m[1] or "", m[2] or m[3])
+        # Same rule as _replace: leave KEY=value assignments and anything teich would not read as
+        # exactly one address to teich's own rules, unchanged.
+        # A following "=" (``addr.password=secret``: the key reads as part of the domain) is left to
+        # teich as well, so its assignment rules still see the key name.
+        if (
+            "=" in addr
+            or not _TEICH_EMAIL.fullmatch(addr)
+            or m.string[m.end() : m.end() + 1] == "="
+        ):
+            return m[0]
+        return after + self._inner.anonymize_text(addr)
 
     def _replace(self, m: re.Match[str]) -> str:
         addr = m[1]
@@ -195,8 +224,9 @@ def redact_session(session: Session, anonymizer: Anonymizer | None = None) -> Se
     included), ``reasoning``, tool-call arguments and ``metadata`` values. Ids, ``ToolCall.name``,
     ``harness``, ``model``, timestamps, usage, roles and boolean flags are left as they are.
 
-    Text goes through :class:`_EmailPeriodGuard` first, so an email followed directly by a period
-    (which teich 0.3.8 misses) is replaced with the bare address's placeholder.
+    Text goes through :class:`_EmailPeriodGuard` first, so an email followed directly by a period,
+    or next to a literal ``\\n``, ``\\r`` or ``\\t`` escape (which teich 0.3.8 misses), is replaced
+    with the bare address's placeholder.
 
     With ``anonymizer=None`` a fresh teich ``TraceAnonymizer`` is built per call, so placeholders
     are consistent within the session. Sharing one injected anonymizer across sessions links
