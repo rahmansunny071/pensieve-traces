@@ -21,6 +21,7 @@ import json
 import re
 import warnings
 import weakref
+from collections.abc import Iterable, Iterator
 from pathlib import PurePosixPath
 from typing import Any, Protocol
 
@@ -138,6 +139,146 @@ class _EmailPeriodGuard:
 
     def anonymize_value(self, value: Any) -> Any:
         return self._inner.anonymize_value(self._walk(value))
+
+
+# teich's home-path patterns (``_home_path_pattern`` and ``_encoded_home_path_pattern`` in teich 0.3.8),
+# used only to find candidate usernames. Whether teich actually learned one is checked by asking it.
+_HOME_PATH = re.compile(
+    r"(?P<prefix>(?:[A-Za-z]:)?[\\/]+(?:home|Users)[\\/]+)(?P<username>[^\\/:\s\"'<>|]+)"
+    r"|(?:(?<![A-Za-z0-9])|(?<=\\n))(?P<eprefix>-(?:home|Users)-)(?P<eusername>[A-Za-z0-9._]+)"
+    r"(?=$|[-\\/\s\"'])",
+    re.IGNORECASE,
+)
+_PLACEHOLDER = re.compile(r"user[0-9]+")
+_USERNAME_CHARS = re.compile(r"[A-Za-z0-9._-]{3,}")
+# Account names that name a role, not a person (and common words): never replaced as bare words,
+# because that would damage ordinary text (``/home/app``, "the node user") and hides no person.
+_GENERIC_USERNAMES = frozenset(
+    {
+        "admin",
+        "administrator",
+        "app",
+        "builder",
+        "ci",
+        "dev",
+        "developer",
+        "docker",
+        "guest",
+        "home",
+        "node",
+        "root",
+        "runner",
+        "ubuntu",
+        "user",
+        "users",
+        "vscode",
+    }
+)
+
+
+class _BareUsernameGuard:
+    """Wraps an anonymizer so a username learned from a home path is replaced as a bare word too.
+
+    :meth:`learn` scans a session's strings for home paths (``/home/NAME``, ``C:\\Users\\NAME``,
+    ``-Users-NAME-``), asks the wrapped anonymizer to redact each path, and keeps the placeholder
+    it assigned (``user1``) when it replaced the name. Afterwards every string that goes through
+    the wrapper has that name replaced, whole word and case-insensitively, with that placeholder
+    (``jdoe/fix`` becomes ``user1/fix``; ``jdoes`` and ``jdoerr`` are left alone). Only the public
+    anonymizer interface is used, so it works with any teich version that maps usernames to
+    ``userN``. Names shorter than three characters, characters outside ``[A-Za-z0-9._-]`` and generic
+    account names (``root``, ``ubuntu``, ``app``) are skipped. A name the wrapped anonymizer did not
+    learn is never touched.
+    """
+
+    def __init__(self, inner: Anonymizer) -> None:
+        self._inner = inner
+        self._names: dict[str, str] = {}
+        self._pattern: re.Pattern[str] | None = None
+
+    def learn(self, strings: Iterable[str]) -> None:
+        for text in strings:
+            lowered = text.lower()  # teich runs its home-path rules only for these words too
+            if "home" not in lowered and "users" not in lowered:
+                continue
+            for m in _HOME_PATH.finditer(text):
+                prefix = m["prefix"] or m["eprefix"]
+                name = m["username"] or m["eusername"]
+                key = name.lower()
+                if key in self._names or not self._wanted(key):
+                    continue
+                out = self._inner.anonymize_text(m[0])
+                placeholder = out[len(prefix) :] if out.startswith(prefix) else ""
+                if _PLACEHOLDER.fullmatch(placeholder) and placeholder != key:
+                    self._names[key] = placeholder
+        if self._names:
+            names = sorted(self._names, key=len, reverse=True)
+            self._pattern = re.compile(
+                r"(?<![A-Za-z0-9_])(?:"
+                + "|".join(re.escape(n) for n in names)
+                + r")(?![A-Za-z0-9_])",
+                re.IGNORECASE,
+            )
+
+    @staticmethod
+    def _wanted(key: str) -> bool:
+        return (
+            bool(_USERNAME_CHARS.fullmatch(key))
+            and key not in _GENERIC_USERNAMES
+            and not _PLACEHOLDER.fullmatch(key)  # a name that looks like a placeholder is ambiguous
+        )
+
+    def _post(self, text: str) -> str:
+        if self._pattern is None:
+            return text
+        return self._pattern.sub(lambda m: self._names[m[0].lower()], text)
+
+    def _walk(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self._post(value)
+        if isinstance(value, list):
+            return [self._walk(v) for v in value]
+        if isinstance(value, dict):
+            walked = {
+                (self._post(k) if isinstance(k, str) else k): self._walk(v)
+                for k, v in value.items()
+            }
+            if len(walked) != len(value):  # two keys became one: never drop a value silently
+                raise ValueError("metadata keys collide after username redaction")
+            return walked
+        return value
+
+    def anonymize_text(self, text: str) -> str:
+        return self._post(self._inner.anonymize_text(text))
+
+    def anonymize_value(self, value: Any) -> Any:
+        return self._walk(self._inner.anonymize_value(value))
+
+
+def _session_strings(session: Session) -> Iterator[str]:
+    """Every string redact_session redacts, in the order it redacts them."""
+    for text in (session.cwd, session.project, session.title, session.git_branch):
+        if text:
+            yield text
+    yield from _value_strings(session.metadata)
+    for msg in session.messages:
+        yield msg.text
+        if msg.reasoning:
+            yield msg.reasoning
+        for call in msg.tool_calls:
+            yield call.arguments
+        yield from _value_strings(msg.metadata)
+
+
+def _value_strings(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for v in value:
+            yield from _value_strings(v)
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield from _value_strings(k)
+            yield from _value_strings(v)
 
 
 # Chat personal data that teich 0.3.8 misses and that a checksum or a trigger word identifies without
@@ -272,7 +413,7 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return dict(pairs)
 
 
-def _redact_arguments(anonymizer: Anonymizer | _ChatPiiGuard, arguments: str) -> str:
+def _redact_arguments(anonymizer: Anonymizer, arguments: str) -> str:
     try:
         return _redact_arguments_structured(anonymizer, arguments)
     except RecursionError:
@@ -282,7 +423,7 @@ def _redact_arguments(anonymizer: Anonymizer | _ChatPiiGuard, arguments: str) ->
         return anonymizer.anonymize_text(arguments)
 
 
-def _redact_arguments_structured(anonymizer: Anonymizer | _ChatPiiGuard, arguments: str) -> str:
+def _redact_arguments_structured(anonymizer: Anonymizer, arguments: str) -> str:
     if not arguments:
         return arguments
     try:
@@ -348,6 +489,9 @@ def redact_session(session: Session, anonymizer: Anonymizer | None = None) -> Se
     included), ``reasoning``, tool-call arguments and ``metadata`` values. Ids, ``ToolCall.name``,
     ``harness``, ``model``, timestamps, usage, roles and boolean flags are left as they are.
 
+    A username that teich learns from a home path anywhere in this session is also replaced where it
+    stands alone (:class:`_BareUsernameGuard`); names are not carried from one session to the next.
+
     Text goes through :class:`_EmailPeriodGuard` first, so an email followed directly by a period,
     or next to a literal ``\\n``, ``\\r`` or ``\\t`` escape (which teich 0.3.8 misses), is replaced
     with the bare address's placeholder. teich's output then goes through :class:`_ChatPiiGuard`,
@@ -370,7 +514,8 @@ def redact_session(session: Session, anonymizer: Anonymizer | None = None) -> Se
     Raises :class:`RedactionUnavailableError` if teich is needed but not installed.
     """
     base = anonymizer if anonymizer is not None else _default_anonymizer()
-    anon = _ChatPiiGuard(_EmailPeriodGuard(base), base)
+    anon = _BareUsernameGuard(_ChatPiiGuard(_EmailPeriodGuard(base), base))
+    anon.learn(_session_strings(session))
     out = copy.deepcopy(session)
 
     original_cwd = session.cwd

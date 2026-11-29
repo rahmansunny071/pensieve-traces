@@ -584,7 +584,10 @@ def _parser() -> argparse.ArgumentParser:
     cm.add_argument(
         "--allow-remote-model",
         action="store_true",
-        help="allow a --base-url that is not localhost (your text is sent there)",
+        help=(
+            "allow a --base-url that is not localhost (your text is sent there). Only the host "
+            "is checked: a localhost adapter can forward your text to a remote service"
+        ),
     )
     cm.add_argument("--topics", help="JSON file mapping topic names to id/project/title matchers")
     cm.add_argument(

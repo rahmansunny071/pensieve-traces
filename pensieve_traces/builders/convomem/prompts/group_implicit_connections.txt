@@ -10,7 +10,7 @@ Modified by pensieve-traces: rewritten to group facts found in existing conversa
 =====PROMPT=====
 You are helping build a memory benchmark about one real person, "the user". Below are numbered
 facts that were found in existing conversations between the user and an AI assistant. Each fact
-shows its statement and the message it comes from. Do not invent anything.
+shows who said it (User or Assistant) and its statement. Do not invent anything.
 
 Select facts or preferences about the user that matter for answering a later, natural question even though the question never mentions them (for example: the user said they are on a tight budget, and later asks for a gift idea). A group is one to three such pieces of context that the answer should consider together.
 

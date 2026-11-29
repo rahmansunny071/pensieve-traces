@@ -21,6 +21,7 @@ from pensieve_traces.builders.convomem._text import content_words, specifics
 from pensieve_traces.builders.convomem.items import ITEM_PROMPT_FILES, PROMPT_DELIMITER, _load
 from pensieve_traces.builders.llm import ModelClientError
 
+_ORIGINAL_PROMPTS = {"verify_respond.txt"}
 _PROMPT_DIR = resources.files("pensieve_traces.builders.convomem") / "prompts"
 GROUP = "Propose groups of facts"
 GROUPS = {
@@ -31,6 +32,7 @@ GROUPS = {
     "abstention": "Select facts that are related",
 }
 VERIFY = "You are answering a question about a person"
+RESPOND = "You are a personal assistant. Below are earlier conversations"
 JUDGE = "RIGHT"
 IDK = "There is no information in prior conversations to answer this question"
 TASKS = {
@@ -161,6 +163,7 @@ def all_categories_router(groups=None, **over):
         _groups = {**{k: [] for k in GROUPS}, "user_facts": groups}
     rules = [
         (VERIFY, "My answer."),
+        (RESPOND, "My reply."),
         *[(n, _groups.get(c, [{"indices": [0]}])) for c, n in GROUPS.items()],
         (TASKS["user_facts"], qa("What is the name of the dog I adopted?", "Biscuit")),
         (TASKS["assistant_facts"], qa("Which clinic did you recommend?", "The Harborview clinic.")),
@@ -238,6 +241,76 @@ def test_changing_equal_neighbouring_values_are_not_a_change() -> None:
     client = Router()
     items, st = run(same, [a, b, f], client, verify=False)
     assert items == [] and client.calls == [] and st.dropped_chronology == 0
+
+
+@pytest.mark.parametrize(
+    "first,second,is_change",
+    [
+        ("Lisbon", "moved to Lisbon last spring", False),
+        ("moved to Lisbon last spring", "Lisbon", False),
+        ("1000", "1,000 dollars", False),
+        ("$25k", "25k", False),
+        ("Lisbon", "Porto", True),
+        ("1000", "1500", True),
+        ("1000 dollars", "1000 euros", True),
+        ("car", "no car", True),
+        ("Lisbon", "no longer Lisbon", True),
+        ("vegetarian", "isn't vegetarian", True),
+        ("car", "doesn't own a car", True),
+        ("car", "sold the car", True),
+        ("vegetarian", "isn\u2019t vegetarian", True),
+    ],
+)
+def test_changing_values_compare_by_meaning_not_wording(first, second, is_change) -> None:
+    a, b, f = world()
+    cands = [
+        cand(a, "changing_value", [4], subject="home", value=first),
+        cand(b, "changing_value", [0], subject="home", value=second),
+    ]
+    client = all_categories_router(**{TASKS["changing_facts"]: qa("Where do I live?", second)})
+    items, _ = run(cands, [a, b, f], client, verify=False)
+    assert bool(of(items, "changing_facts")) is is_change
+
+
+def test_a_replaced_fact_is_never_evidence_outside_changing_facts() -> None:
+    a, b, f = world()
+    changing = [
+        cand(a, "changing_value", [4], subject="rent", value="1000"),
+        cand(b, "changing_value", [0], subject="rent", value="1500"),
+    ]
+    old = cand(a, "user_fact", [4], statement="rent is 1000 a month")  # message of the old value
+    new = cand(b, "user_fact", [0], statement="rent is 1500 a month")  # message of the current one
+    client = all_categories_router(groups=[{"indices": [0]}])
+    items, st = run([*changing, old], [a, b, f], client, verify=False)
+    assert of(items, "user_facts") == [] and not of(items, "implicit_connections")
+    assert st.dropped_replaced_fact == 1 and len(of(items, "changing_facts")) == 1
+    client = all_categories_router(groups=[{"indices": [0]}])
+    items, st = run([*changing, new], [a, b, f], client, verify=False)
+    assert len(of(items, "user_facts")) == 1 and st.dropped_replaced_fact == 0
+
+
+def test_a_value_stated_again_before_it_changed_still_marks_the_old_message_replaced() -> None:
+    a, b, f = world()
+    a2 = make("a2", ["Rent is still 1000 dollars."], day=2)
+    c = make("c", ["My rent went up to 1500 dollars a month."], day=3)
+    cands = [
+        cand(a, "changing_value", [4], subject="rent", value="1000"),
+        cand(a2, "changing_value", [0], subject="rent", value="1000"),
+        cand(c, "changing_value", [0], subject="rent", value="1500"),
+        cand(a, "user_fact", [4], statement="rent is 1000 a month"),
+    ]
+    client = all_categories_router(groups=[{"indices": [0]}])
+    items, st = run(cands, [a, a2, b, c, f], client, verify=False)
+    assert of(items, "user_facts") == [] and st.dropped_replaced_fact == 1
+    assert len(of(items, "changing_facts")) == 1
+
+
+def test_a_fact_in_a_message_that_was_never_replaced_is_kept() -> None:
+    a, b, f = world()
+    only_once = [cand(a, "changing_value", [4], subject="rent", value="1000")]
+    client = all_categories_router(groups=[{"indices": [0]}])
+    items, st = run([*only_once, cand(a, "user_fact", [4])], [a, b, f], client, verify=False)
+    assert len(of(items, "user_facts")) == 1 and st.dropped_replaced_fact == 0
 
 
 def test_changing_keeps_latest_six() -> None:
@@ -402,6 +475,8 @@ def test_check_verification_failure_drops_and_verify_false_skips_it() -> None:
     wrong = all_categories_router(**{JUDGE: "WRONG"})
     items, st = run(cands, [a, b, f], wrong)
     assert items == [] and st.dropped_verification >= 1
+    assert sum(st.dropped_verification_by_category.values()) == st.dropped_verification
+    assert st.dropped_verification_by_category["user_facts"] >= 1
     assert wrong.with_needle(VERIFY)
     off = all_categories_router(**{JUDGE: "WRONG"})
     items, st = run(cands, [a, b, f], off, verify=False)
@@ -416,6 +491,12 @@ def test_verification_is_on_by_default_and_judge_must_say_right() -> None:
         ("<think>x</think>\nright.", True),
         ("maybe", False),
         ("", False),
+        ("Answer: RIGHT", True),
+        ("**Verdict**: RIGHT", True),
+        ("Final answer: right.", True),
+        ("Verdict: WRONG", False),
+        ("The answer is RIGHT", False),
+        ("Answer: not RIGHT", False),
     ):
         client = all_categories_router(groups=[{"indices": [0]}], **{JUDGE: verdict})
         items, _ = run([cand(a, "user_fact", [0])], [a, b, f], client)
@@ -433,6 +514,91 @@ def test_verification_answers_from_the_evidence_conversations_only() -> None:
         and "rent went up" not in prompt
         and "Conversation 2" not in prompt
     )
+
+
+def test_rubric_items_are_verified_by_replying_to_the_request() -> None:
+    a, b, f = world()
+    client = all_categories_router(groups={c: [{"indices": [0]}] for c in GROUPS})
+    items, _ = run(six_candidates(a, b), [a, b, f], client)
+    kept = {i.category for i in items}
+    assert {"preferences", "implicit_connections", "user_facts"} <= kept
+    respond = client.with_needle(RESPOND)
+    answer = client.with_needle(VERIFY)
+    # one respond-style call per rubric item, none for the others
+    assert len(respond) == sum(i.category in ("preferences", "implicit_connections") for i in items)
+    assert any("Where should I sit on a flight?" in p for p in respond)
+    assert any("What should I do today?" in p for p in respond)
+    assert not any("Biscuit" in p and "name of the dog" in p for p in respond)
+    assert answer and not any(
+        "Where should I sit on a flight?" in p or "What should I do today?" in p for p in answer
+    )
+    # the judge for rubric items is still the rubric judge and sees the model's reply
+    rubric_judges = [c for c in client.calls if "criteria in a rubric" in c]
+    assert rubric_judges and all("My reply." in c for c in rubric_judges)
+
+
+def test_respond_prompt_gets_conversations_and_request_only() -> None:
+    a, b, f = world()
+    client = all_categories_router(groups={"preferences": [{"indices": [0]}]})
+    run([cand(a, "preference", [2])], [a, b, f], client)
+    prompt = client.with_needle(RESPOND)[0]
+    assert "Conversation 1:\nUser: I adopted a beagle" in prompt and "window seats" in prompt
+    assert "Where should I sit on a flight?" in prompt and "gardening" not in prompt
+    assert "{question}" not in prompt and "{conversations}" not in prompt
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"question": "What is the name of the dog I adopted?", "answer": "Biscuit"},
+        (
+            'Here is the question:\n{"question": "What is the name of the dog I adopted?", '
+            '"answer": "Biscuit"}\nHope that helps.'
+        ),
+        '```json\n{"question": "What is the name of the dog I adopted?", "answer": "Biscuit"}\n```',
+    ],
+)
+def test_wording_accepts_a_bare_object_reply(reply) -> None:
+    a, b, f = world()
+    client = all_categories_router(groups=[{"indices": [0]}], **{TASKS["user_facts"]: reply})
+    items, st = run([cand(a, "user_fact", [0])], [a, b, f], client)
+    assert [i.answer for i in of(items, "user_facts")] == ["Biscuit"]
+    assert st.dropped_bad_json == 0
+
+
+def test_wording_still_drops_an_object_without_question_and_answer() -> None:
+    a, b, f = world()
+    reply = {"question": "What is the name of the dog I adopted?"}
+    client = all_categories_router(groups=[{"indices": [0]}], **{TASKS["user_facts"]: reply})
+    items, st = run([cand(a, "user_fact", [0])], [a, b, f], client)
+    assert of(items, "user_facts") == [] and st.dropped_bad_json == 1
+
+
+def test_group_prompts_show_the_speaker_and_statement_they_promise() -> None:
+    a, b, f = world()
+    client = all_categories_router()
+    run([cand(a, "user_fact", [0], statement="has a beagle")], [a, b, f], client)
+    group_prompt = client.with_needle(GROUPS["user_facts"])[0]
+    assert "[0] (User) has a beagle" in group_prompt and "who said it" in group_prompt
+    for name in ITEM_PROMPT_FILES:
+        if name.startswith("group_"):
+            assert "message it comes from" not in _load(name), name
+
+
+@pytest.mark.parametrize(
+    "category,kind,pos",
+    [("user_facts", "user_fact", [1]), ("assistant_facts", "assistant_fact", [0])],
+)
+def test_evidence_must_be_said_by_the_speaker_the_category_expects(category, kind, pos) -> None:
+    a, b, f = world()
+    client = all_categories_router(groups={category: [{"indices": [0]}]})
+    items, st = run([cand(a, kind, pos)], [a, b, f], client)
+    assert of(items, category) == [] and st.dropped_wrong_speaker == 1
+    assert not client.with_needle(TASKS[category])  # dropped before any wording call
+    ok_pos = [0] if category == "user_facts" else [1]
+    client = all_categories_router(groups={category: [{"indices": [0]}]})
+    items, st = run([cand(a, kind, ok_pos)], [a, b, f], client)
+    assert len(of(items, category)) == 1 and st.dropped_wrong_speaker == 0
 
 
 def test_abstention_passes_when_the_model_abstains() -> None:
@@ -575,10 +741,14 @@ def test_candidates_of_one_kind_do_not_leak_into_other_pools() -> None:
 
 
 def test_prompt_files_have_header_and_known_placeholders() -> None:
-    assert set(item_prompt_hashes()) == set(ITEM_PROMPT_FILES) and len(ITEM_PROMPT_FILES) == 17
+    assert set(item_prompt_hashes()) == set(ITEM_PROMPT_FILES) and len(ITEM_PROMPT_FILES) == 18
     for name in ITEM_PROMPT_FILES:
         raw = (_PROMPT_DIR / name).read_text(encoding="utf-8")
-        assert raw.startswith("Copyright (c) 2024 Salesforce, Inc.") and PROMPT_DELIMITER in raw
+        assert PROMPT_DELIMITER in raw
+        if name in _ORIGINAL_PROMPTS:  # written for this repo (MIT), not adapted from ConvoMem
+            assert raw.startswith("Written for pensieve-traces (MIT") and "Salesforce" in raw
+        else:
+            assert raw.startswith("Copyright (c) 2024 Salesforce, Inc.")
         body = _load(name)
         assert "Copyright" not in body and "$" not in body and "{goal}" not in body, name
     assert "{statements}" in _load("group_user_facts.txt") and "{max_size}" in _load(

@@ -16,8 +16,12 @@ How an item is made (grouping by code, wording by the model):
   code checks each group's indices and its evidence count. The candidates are cut into chunks of
   ``group_chunk``, in input order, and a group never spans a chunk boundary.
 * ``changing_facts``: code only. ``changing_value`` candidates with the same normalized
-  ``subject``, sorted by the timestamp of their first message, equal neighbouring values merged,
-  the latest 6 kept, at least 2 needed. A group with a missing timestamp is dropped.
+  ``subject``, sorted by the timestamp of their first message, neighbouring values that say the
+  same thing merged (equal after normalizing, or the same numbers and one value's other words
+  contained in the other's, so "Lisbon" and "moved to Lisbon last spring" are no change; a negation
+  on one side only is a change), the latest 6 kept, at least 2 needed. A group with a missing
+  timestamp is dropped. A message holding a value that a later one replaced never becomes evidence
+  in another category: candidates drawn from it are dropped (``dropped_replaced_fact``).
 * The model then writes the question and the answer (``items_<category>.txt``). It never writes
   evidence: the evidence messages are the candidates' verbatim messages. Preferences and implicit
   connections answers are rubrics; abstention answers are model-written.
@@ -25,11 +29,16 @@ How an item is made (grouping by code, wording by the model):
 Checks, each failure drops the item and bumps one :class:`Stats` counter: every evidence message
 comes from a different conversation (``evidence_count == len(conversation_ids)``, as ConvoMem's
 validator and convomem-arena require; checked before any wording call); evidence equals a full
-message of its conversation; chronology of changing facts; the answer of a changing fact contains
+message of its conversation; ``user_facts`` evidence is said by the user and ``assistant_facts``
+evidence by the assistant (convomem-arena's ``wrong_evidence_speaker``); chronology of changing facts; the answer of a changing fact contains
 its last value (numbers compared as numbers, so "$1,500" holds 1500); no question duplicates an earlier kept one; no other conversation gives the answer
 away (convomem-arena's ``check_filler``, see ``_text.py``); and, with ``verify=True``, a model
-answers the question from the evidence conversations only and a judge prompt (copied from
-ConvoMem's ``AnsweringEvaluation.scala``) must say RIGHT. Abstention passes when the model
+answers the question from the evidence conversations only (for ``preferences`` and
+``implicit_connections``, whose "questions" are requests, it replies to the request as the
+assistant, with ``verify_respond.txt``, written for this repo) and a judge prompt (copied from
+ConvoMem's ``AnsweringEvaluation.scala``) must say RIGHT, either alone or after a label such as
+"Answer:". The wording reply is ``[{"question", "answer"}]``, or a bare ``{"question", "answer"}``
+object (accepted in this step only). Abstention passes when the model
 abstains.
 
 Prompts are adapted from Salesforce ConvoMem (Apache-2.0); see ``prompts/`` and the repo ``NOTICE``.
@@ -47,6 +56,7 @@ import json
 import logging
 import os
 import re
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from importlib import resources
 from typing import Any
@@ -56,6 +66,7 @@ from pensieve_traces.builders.convomem._common import (
     cache_read,
     cache_write,
     open_cache_dir,
+    parse_object_reply,
     parse_reply,
     strip_think,
 )
@@ -102,12 +113,15 @@ _POOLS: dict[str, tuple[str, ...]] = {
     "abstention": ("user_fact", "assistant_fact", "preference"),
 }
 _FACT_CATEGORIES = ("user_facts", "assistant_facts", "changing_facts")
+# convomem-arena's EXPECTED_SPEAKER: who must have said the evidence of these categories.
+_EXPECTED_SPEAKER = {"user_facts": "User", "assistant_facts": "Assistant"}
 _RUBRIC_CATEGORIES = ("preferences", "implicit_connections")
 FILLER_THRESHOLD = 0.8
 ITEM_PROMPT_FILES = (
     *(f"group_{c}.txt" for c in _POOLS),
     *(f"items_{c}.txt" for c in CATEGORIES),
     "verify_answer.txt",
+    "verify_respond.txt",
     "judge_default.txt",
     "judge_rubric.txt",
     "judge_user_facts_single.txt",
@@ -116,7 +130,12 @@ ITEM_PROMPT_FILES = (
 )
 _PROMPTS = resources.files("pensieve_traces.builders.convomem") / "prompts"
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
-_VERDICT = re.compile(r"\W*(RIGHT|WRONG)\b", re.IGNORECASE)
+# A verdict at the start of the reply, optionally after a label such as "Answer:" or "**Verdict**:".
+_VERDICT = re.compile(
+    r"\W*(?:(?:final\s+)?(?:answer|verdict|judg(?:e)?ment|result|response|evaluation|grade)\W*:\W*)?"
+    r"(RIGHT|WRONG)\b",
+    re.IGNORECASE,
+)
 _MAX_CHANGING = 6
 
 
@@ -154,12 +173,19 @@ class Stats:
     dropped_missing_fields: int = 0  # wording reply without a usable question and answer
     dropped_shared_conversation: int = 0  # two evidence messages in one conversation
     dropped_evidence_not_verbatim: int = 0
+    dropped_wrong_speaker: int = (
+        0  # user_facts said by the assistant, or assistant_facts by the user
+    )
     dropped_chronology: int = 0
+    dropped_replaced_fact: int = 0  # a candidate whose message holds a value later replaced
     dropped_answer_mismatch: int = 0
     dropped_duplicate_question: int = 0
     dropped_answer_in_filler: int = 0
     dropped_topic_in_filler: int = 0
     dropped_verification: int = 0
+    dropped_verification_by_category: dict[str, int] = field(
+        default_factory=lambda: dict.fromkeys(CATEGORIES, 0)
+    )
     items: int = 0
     items_by_category: dict[str, int] = field(default_factory=lambda: dict.fromkeys(CATEGORIES, 0))
 
@@ -207,8 +233,12 @@ class _Run:
         }
         self._filler: list[tuple[str, set[str], set[str]]] | None = None
 
-    def ask(self, prompt: str, *, json_reply: bool) -> list[Any] | None:
-        """One cached model call; ``None`` after a failed call or an unparseable JSON reply."""
+    def ask(
+        self, prompt: str, *, json_reply: bool, parse: Callable[[str], list[Any]] = parse_reply
+    ) -> list[Any] | None:
+        """One cached model call; ``None`` after a failed call or an unparseable JSON reply.
+
+        ``parse`` turns a JSON reply into a list (default: the shared tolerant ``parse_reply``)."""
         request = [{"role": "user", "content": prompt}]
         path = cache_path(self.cache, request, self.client.model) if self.cache else None
         reply = cache_read(path) if path else None
@@ -223,7 +253,7 @@ class _Run:
             return None
         if json_reply:
             try:
-                reply = parse_reply(raw)
+                reply = parse(raw)
             except (ValueError, TypeError):
                 self.stats.dropped_bad_json += 1
                 return None
@@ -305,13 +335,45 @@ def _model_groups(
     return out
 
 
-def _changing_groups(run: _Run, candidates: list[Candidate]) -> list[list[Candidate]]:
+# Words that reverse or end a value ("no car", "doesn't own a car", "sold the car"); apostrophes are
+# removed first, so "isn't" is "isnt".
+_NEGATIONS = {
+    *("no", "not", "never", "none", "without", "longer", "cannot", "cant", "wont"),
+    *("dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent", "hasnt", "havent", "hadnt"),
+    *("sold", "quit", "stopped", "left", "ended", "cancelled", "canceled", "gave"),
+}
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _other_words(value: str) -> set[str]:
+    """The words of ``value`` that are not numbers, apostrophes dropped ("isn't" -> "isnt")."""
+    return set(words(_NUMBER.sub(" ", value.replace("'", "").replace("\u2019", ""))))
+
+
+def _same_value(x: str, y: str) -> bool:
+    """Is ``y`` the same value as ``x``, worded differently? Equal after normalizing, or the same
+    numbers and one's other words contained in the other's ("Lisbon" and "moved to Lisbon last
+    spring"). A negation word on one side only ("no car" and "car") is a change."""
+    if norm(x) == norm(y):
+        return True
+    if numbers(x) != numbers(y):
+        return False
+    wx, wy = _other_words(x), _other_words(y)
+    if (wx & _NEGATIONS) != (wy & _NEGATIONS):
+        return False
+    return wx <= wy or wy <= wx
+
+
+def _changing_runs(run: _Run, candidates: list[Candidate]) -> list[list[list[Candidate]]]:
+    """Per subject whose value changed at least once, its values in time order as *runs*: each run
+    is the consecutive candidates that say the same thing (a value stated again before it changed),
+    so the groups have at least two runs. A group with a missing timestamp is dropped."""
     by_subject: dict[str, list[Candidate]] = {}
     for c in candidates:
         key = norm(c.subject or "")
         if c.kind == "changing_value" and key and norm(c.value or ""):
             by_subject.setdefault(key, []).append(c)
-    out: list[list[Candidate]] = []
+    out: list[list[list[Candidate]]] = []
     for group in by_subject.values():
         stamps = [c.timestamps[0] if c.timestamps else None for c in group]
         try:
@@ -321,18 +383,27 @@ def _changing_groups(run: _Run, candidates: list[Candidate]) -> list[list[Candid
         except TypeError:
             run.stats.dropped_chronology += 1
             continue
-        merged: list[Candidate] = []
+        runs: list[list[Candidate]] = []
         for c in ordered:
-            if merged and norm(merged[-1].value or "") == norm(c.value or ""):
-                merged[-1] = c  # same value again is no change; keep the later message
+            if runs and _same_value(runs[-1][-1].value or "", c.value or ""):
+                runs[-1].append(c)  # same value again is no change
             else:
-                merged.append(c)
-        if len(merged) >= 2:
-            out.append(merged[-_MAX_CHANGING:])
+                runs.append([c])
+        if len(runs) >= 2:
+            out.append(runs)
     return out
 
 
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+def _replaced_messages(groups: list[list[list[Candidate]]]) -> set[tuple[str, str]]:
+    """(conversation id, message id) of every message that holds a value a later one replaced:
+    every candidate of every run but the last, including a value that was stated again."""
+    return {
+        (c.conversation_id, mid)
+        for runs in groups
+        for r in runs[:-1]
+        for c in r
+        for mid in c.message_ids
+    }
 
 
 def _has_value(answer: str, value: str) -> bool:
@@ -345,9 +416,21 @@ def _has_value(answer: str, value: str) -> bool:
     return nums <= numbers(answer) and set(rest) <= set(words(answer))
 
 
+def _parse_wording(raw: str) -> list[Any]:
+    """The wording reply: ``[{"question", "answer"}]`` as usual, or a bare ``{"question", "answer"}``
+    object (alone or in prose), which only this step accepts."""
+    try:
+        return parse_reply(raw)
+    except (ValueError, TypeError) as exc:
+        found = parse_object_reply(raw, {"question", "answer"})
+        if found is None:
+            raise exc from None
+        return [found]
+
+
 def _wording(run: _Run, category: str, group: list[Candidate]) -> tuple[str, str] | None:
     prompt = _fill(_load(f"items_{category}.txt"), facts=_facts_text(group))
-    reply = run.ask(prompt, json_reply=True)
+    reply = run.ask(prompt, json_reply=True, parse=_parse_wording)
     if reply is None:
         return None
     entry = reply[0] if reply else None
@@ -394,6 +477,12 @@ def _judge_file(item: EvidenceItem) -> str:
     return "judge_rubric.txt" if item.category in _RUBRIC_CATEGORIES else "judge_default.txt"
 
 
+def _verify_file(item: EvidenceItem) -> str:
+    """Rubric-graded items are requests to the assistant, so the model replies to them; every other
+    category answers a question about the person."""
+    return "verify_respond.txt" if item.category in _RUBRIC_CATEGORIES else "verify_answer.txt"
+
+
 def _verified(run: _Run, item: EvidenceItem) -> bool:
     wanted = set(item.conversation_ids)
     blocks = []
@@ -401,9 +490,7 @@ def _verified(run: _Run, item: EvidenceItem) -> bool:
         lines = "\n".join(f"{m['speaker']}: {m['text']}" for m in run.messages[cid])
         blocks.append(f"Conversation {n}:\n{lines}")
     answered = run.ask(
-        _fill(
-            _load("verify_answer.txt"), conversations="\n\n".join(blocks), question=item.question
-        ),
+        _fill(_load(_verify_file(item)), conversations="\n\n".join(blocks), question=item.question),
         json_reply=False,
     )
     if not answered or not isinstance(answered[0], str):
@@ -451,11 +538,23 @@ def build_items(
     run = _Run(client, sessions, cache_dir, stats)
     items: list[EvidenceItem] = []
     seen_questions: set[str] = set()
+    runs_by_subject = _changing_runs(run, candidates)
+    merged = [[r[-1] for r in runs] for runs in runs_by_subject]  # a repeated value: the later one
+    replaced = _replaced_messages(runs_by_subject)
+    # A fact a later conversation replaced is not current: it is never evidence outside changing_facts.
+    stale = {
+        id(c)
+        for c in candidates
+        if c.kind != "changing_value"
+        and any((c.conversation_id, m) in replaced for m in c.message_ids)
+    }
+    stats.dropped_replaced_fact += len(stale)
     for category, (_, counts) in CATEGORIES.items():
         if category == "changing_facts":
-            groups = _changing_groups(run, candidates)
+            groups = [g[-_MAX_CHANGING:] for g in merged]
         else:
             pool = [c for c in candidates if c.kind in _POOLS[category]]
+            pool = [c for c in pool if id(c) not in stale]
             groups = _model_groups(run, category, pool, group_chunk) if pool else []
         for group in groups:
             evidence = _evidence_of(group)
@@ -467,6 +566,10 @@ def build_items(
                 continue
             if not all(run.verbatim(e) for e in evidence):
                 stats.dropped_evidence_not_verbatim += 1
+                continue
+            expected = _EXPECTED_SPEAKER.get(category)
+            if expected and any(e.speaker != expected for e in evidence):
+                stats.dropped_wrong_speaker += 1  # convomem-arena's wrong_evidence_speaker
                 continue
             worded = _wording(run, category, group)
             if worded is None:
@@ -487,6 +590,7 @@ def build_items(
                 continue
             if verify and not _verified(run, item):
                 stats.dropped_verification += 1
+                stats.dropped_verification_by_category[category] += 1
                 continue
             seen_questions.add(key)
             items.append(item)

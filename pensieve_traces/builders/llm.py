@@ -7,8 +7,8 @@ caller names (never from a flag), sent only as an unredirected ``Authorization``
 never put in logs, ``repr`` or error messages.
 
 A local endpoint (``localhost``, ``127.0.0.1`` or ``[::1]``) is always contacted directly: the
-default opener ignores ``HTTP_PROXY``/``HTTPS_PROXY``, so redacted text never leaves the machine
-through a proxy. Other hosts follow the environment's proxy settings as usual.
+default opener ignores ``HTTP_PROXY``/``HTTPS_PROXY``, so redacted text is never sent to a
+proxy. (A local adapter can still forward it to a remote service; the host is all that is checked.) Other hosts follow the environment's proxy settings as usual.
 
 Note: Ollama's default context window is small and can silently truncate an oversized prompt;
 size windows (and the server's context setting) accordingly.
