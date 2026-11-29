@@ -304,6 +304,24 @@ def test_missing_usage_keys_default_to_zero(tmp_path):
     assert read_session(p).messages[0].usage == Usage()
 
 
+@pytest.mark.parametrize(
+    "key",
+    ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"],
+)
+def test_negative_usage_count_raises_parse_error(tmp_path, key):
+    p = write_lines(tmp_path, json.dumps(user_rec("ok")), json.dumps(asst_rec(usage={key: -1})))
+    with pytest.raises(ClaudeCodeParseError, match=f"usage.{key} is negative") as ei:
+        read_session(p)
+    assert ei.value.line == 2
+    assert ei.value.path == str(p)
+
+
+def test_zero_usage_counts_are_accepted(tmp_path):
+    usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": None}
+    p = write_lines(tmp_path, json.dumps(asst_rec(usage=usage)))
+    assert read_session(p).messages[0].usage == Usage()
+
+
 def _req_asst(uuid, parent, content, out, rid="req-1"):
     rec = asst_rec(uuid, usage={"output_tokens": out}, requestId=rid, parentUuid=parent)
     rec["message"]["content"] = content

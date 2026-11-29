@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Claude Code reader rejects negative `message.usage` token counts with a `ClaudeCodeParseError` carrying the file path and line; `Usage` itself is unchanged (#19).
 - `convert --to sts` is all or nothing: a failure leaves no new files (only this run's temporary files are removed, existing files are never touched), and session ids that differ only in case are refused; the writer-level redaction test uses an anonymizer that changes values, and the entry-point test reads the installed metadata. `is_error` stays dropped (STS has no field for it) (#36).
 - CI runs `mkdocs build --strict` on every pull request (new job "Docs build" in `ci.yml`), so a broken docs link fails before merge instead of at deploy; `CLAUDE.md`'s checks list gains the matching step (#83).
 - Licensed under MIT (new `LICENSE`); the ConvoMem prompt files adapted from Salesforce ConvoMem stay under Apache-2.0 with their headers. `NOTICE` states the split, `pyproject.toml` declares `license = "MIT AND Apache-2.0"` and ships `LICENSE`, `NOTICE` and the Apache-2.0 text as license files, and the README and docs home page have a License section.
