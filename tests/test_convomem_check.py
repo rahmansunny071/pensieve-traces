@@ -142,6 +142,96 @@ def test_empty_question_and_wrong_shape(ds: Path) -> None:
     assert reasons(check_dataset(ds)) == ['no "evidence_items" list']
 
 
+USER_FILE = "user_evidence/1_evidence/me.json"
+
+
+def test_conversation_and_message_shape_in_evidence_file(ds: Path) -> None:
+    f = ds / EV / USER_FILE
+
+    def drop_messages(d: dict) -> None:
+        d["evidence_items"][0]["conversations"].append({"id": "z", "containsEvidence": False})
+
+    edit(f, drop_messages)
+    (p,) = check_dataset(ds)
+    assert p.item == 0 and p.reason == "conversation 1: messages missing or not a list"
+
+    def drop_speaker(d: dict) -> None:
+        d["evidence_items"][0]["conversations"].pop()
+        del d["evidence_items"][0]["conversations"][0]["messages"][1]["speaker"]
+
+    edit(f, drop_speaker)
+    assert reasons(check_dataset(ds)) == ["conversation 0: message 1 has no speaker"]
+
+    def odd_messages(d: dict) -> None:
+        msgs = d["evidence_items"][0]["conversations"][0]["messages"]
+        msgs[1] = "text"
+        d["evidence_items"][0]["conversations"].append("junk")
+
+    edit(f, odd_messages)
+    assert reasons(check_dataset(ds)) == [
+        "conversation 0: message 1 is not an object",
+        "conversation 1 is not an object",
+    ]
+    edit(
+        f,
+        lambda d: d["evidence_items"][0]["conversations"][0]["messages"].__setitem__(
+            1, {"speaker": "User", "text": 5}
+        ),
+    )
+    assert reasons(check_dataset(ds)) == [
+        "conversation 0: message 1 has no text",
+        "conversation 1 is not an object",
+    ]
+
+
+def test_conversation_and_message_shape_in_filler_file(ds: Path) -> None:
+    edit(ds / FILLER, lambda d: d["evidence_items"][0]["conversations"][0].pop("messages"))
+    (p,) = check_dataset(ds)
+    assert p.file == FILLER and p.item == 0
+    assert p.reason == "conversation 0: messages missing or not a list"
+
+    def drop_speaker(d: dict) -> None:
+        conv0 = d["evidence_items"][0]["conversations"][0]
+        conv0["messages"] = [{"text": "x"}]
+
+    edit(ds / FILLER, drop_speaker)
+    (p,) = check_dataset(ds)
+    assert p.reason == "conversation 0: message 0 has no speaker"
+    edit(ds / FILLER, lambda d: d["evidence_items"][0].pop("conversations"))
+    assert reasons(check_dataset(ds)) == ["not the filler layout"]
+
+
+def test_leading_zero_count_folder(ds: Path) -> None:
+    src = ds / EV / "user_evidence/1_evidence"
+    shutil.copytree(src, ds / EV / "user_evidence/01_evidence")
+    (p,) = check_dataset(ds)
+    assert p.file.endswith("user_evidence/01_evidence")
+    assert p.reason.startswith("leading zero")
+    shutil.rmtree(ds / EV / "user_evidence/01_evidence")
+    assert check_dataset(ds) == []
+
+
+def test_deeply_nested_json_is_a_problem(ds: Path, capsys) -> None:
+    (ds / EV / USER_FILE).write_text("[" * 100_000)
+    (p,) = check_dataset(ds)
+    assert p.file.endswith(USER_FILE) and p.reason == "JSON nested too deeply"
+    with pytest.raises(SystemExit) as exc:
+        main(["check-convomem", str(ds)])
+    assert exc.value.code == 1
+    out = capsys.readouterr()
+    assert "Traceback" not in out.out + out.err
+    (ds / FILLER).write_text("[" * 100_000)
+    assert "JSON nested too deeply" in reasons(check_dataset(ds))
+
+
+def test_evidence_speaker_mismatch(ds: Path) -> None:
+    f = ds / EV / USER_FILE
+    edit(f, lambda d: d["evidence_items"][0]["message_evidences"][0].update(speaker="Assistant"))
+    assert reasons(check_dataset(ds)) == ["evidence speaker differs from the conversation's"]
+    edit(f, lambda d: d["evidence_items"][0]["message_evidences"][0].update(speaker=" user "))
+    assert check_dataset(ds) == []
+
+
 def snapshot(root: Path) -> dict[str, bytes]:
     return {str(p): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
 

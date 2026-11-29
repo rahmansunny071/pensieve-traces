@@ -6,6 +6,10 @@ must pass already-redacted text. The API key, if any, is read from the environme
 caller names (never from a flag), sent only as an unredirected ``Authorization`` header, and is
 never put in logs, ``repr`` or error messages.
 
+A local endpoint (``localhost``, ``127.0.0.1`` or ``[::1]``) is always contacted directly: the
+default opener ignores ``HTTP_PROXY``/``HTTPS_PROXY``, so redacted text never leaves the machine
+through a proxy. Other hosts follow the environment's proxy settings as usual.
+
 Note: Ollama's default context window is small and can silently truncate an oversized prompt;
 size windows (and the server's context setting) accordingly.
 """
@@ -16,13 +20,26 @@ import http.client
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from typing import Any, Protocol
 
-__all__ = ["ChatClient", "ModelClientError", "OpenAICompatibleClient"]
+__all__ = ["LOCAL_HOSTS", "ChatClient", "ModelClientError", "OpenAICompatibleClient"]
 
 DEFAULT_BASE_URL = "http://localhost:11434/v1"
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _default_opener(base_url: str) -> Callable[..., Any]:
+    """``urlopen``, except that a local endpoint gets an opener with no proxy handler."""
+    try:
+        host = urllib.parse.urlsplit(base_url).hostname
+    except ValueError:
+        host = None
+    if host in LOCAL_HOSTS:
+        return urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+    return urllib.request.urlopen
 
 
 class ModelClientError(Exception):
@@ -50,7 +67,7 @@ class OpenAICompatibleClient:
         self.base_url = base_url.rstrip("/")
         self.api_key_env = api_key_env
         self.timeout = timeout
-        self._opener = opener or urllib.request.urlopen
+        self._opener = opener or _default_opener(self.base_url)
 
     def __repr__(self) -> str:
         return f"OpenAICompatibleClient(model={self.model!r})"

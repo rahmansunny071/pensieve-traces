@@ -35,7 +35,12 @@ from pensieve_traces.builders.convomem import dataset as convomem_dataset
 from pensieve_traces.builders.convomem.extract import ExtractStats
 from pensieve_traces.builders.convomem.items import Stats
 from pensieve_traces.builders.convomem.topics import Topic, TopicsError, load_topics, match_topics
-from pensieve_traces.builders.llm import DEFAULT_BASE_URL, ChatClient, OpenAICompatibleClient
+from pensieve_traces.builders.llm import (
+    DEFAULT_BASE_URL,
+    LOCAL_HOSTS,
+    ChatClient,
+    OpenAICompatibleClient,
+)
 from pensieve_traces.model import Session
 from pensieve_traces.readers import claude_ai
 from pensieve_traces.readers.claude_ai import ClaudeAiParseError
@@ -78,9 +83,21 @@ def load_sessions(input_path: Path, source: str | None = None) -> list[Session]:
 
     Raises :class:`CliError` if the path is missing, a directory is ambiguous (holds both) or
     holds neither, or ``source`` forces a layout the path lacks; reader parse errors
-    (:class:`ClaudeCodeParseError`, :class:`ClaudeAiParseError`) propagate. Prints nothing and
-    does no redaction.
+    (:class:`ClaudeCodeParseError`, :class:`ClaudeAiParseError`) propagate. A truncated last line
+    in a Claude Code session file is skipped; the reader's warning is printed to stderr in the
+    CLI's warning format. Does no redaction.
     """
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            sessions = _load_sessions(input_path, source)
+        finally:
+            for w in caught:
+                print(f"pensieve-traces: warning: {w.message}", file=sys.stderr)
+    return sessions
+
+
+def _load_sessions(input_path: Path, source: str | None = None) -> list[Session]:
     if source not in (None, *SOURCES):
         raise CliError(f"unknown source {source!r}; expected one of {', '.join(SOURCES)}")
     if input_path.is_dir():
@@ -313,9 +330,6 @@ def _upload(args: argparse.Namespace) -> None:
     print(f"uploaded {len(files)} file(s) to {args.repo}")
 
 
-_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
-
-
 def make_client(model: str, base_url: str, api_key_env: str | None) -> ChatClient:
     """Build the model client for ``build convomem``. Tests replace this function."""
     return OpenAICompatibleClient(model, base_url, api_key_env)
@@ -333,7 +347,7 @@ def _check_endpoint(base_url: str, allow_remote: bool) -> tuple[str, bool]:
         raise CliError("--base-url must be an http(s) URL with a host")
     if parts.username is not None or parts.password is not None:
         raise CliError("--base-url must not contain credentials; use --api-key-env for a key")
-    local = host in _LOCAL_HOSTS
+    local = host in LOCAL_HOSTS
     if not local and not allow_remote:
         raise CliError(
             f"--base-url host {host!r} is not localhost, 127.0.0.1 or [::1]; text from your "

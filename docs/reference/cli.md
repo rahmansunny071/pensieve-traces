@@ -16,6 +16,8 @@ description: "Every command and flag, as printed by --help."
 
 Redaction is on by default for `convert` and `build convomem`; `--no-redact` turns it off with a warning.
 
+For Claude Code input, `convert` and `build convomem` skip a last line that is not valid JSON (a session still being written, or a truncated file) with one warning on stderr naming the file and line. Invalid JSON on any earlier line is an error.
+
 ## `pensieve-traces --help`
 
 ```text
