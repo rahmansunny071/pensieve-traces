@@ -29,13 +29,16 @@ How an item is made (grouping by code, wording by the model):
 Checks, each failure drops the item and bumps one :class:`Stats` counter: every evidence message
 comes from a different conversation (``evidence_count == len(conversation_ids)``, as ConvoMem's
 validator and convomem-arena require; checked before any wording call); evidence equals a full
-message of its conversation; chronology of changing facts; the answer of a changing fact contains
+message of its conversation; ``user_facts`` evidence is said by the user and ``assistant_facts``
+evidence by the assistant (convomem-arena's ``wrong_evidence_speaker``); chronology of changing facts; the answer of a changing fact contains
 its last value (numbers compared as numbers, so "$1,500" holds 1500); no question duplicates an earlier kept one; no other conversation gives the answer
 away (convomem-arena's ``check_filler``, see ``_text.py``); and, with ``verify=True``, a model
 answers the question from the evidence conversations only (for ``preferences`` and
 ``implicit_connections``, whose "questions" are requests, it replies to the request as the
 assistant, with ``verify_respond.txt``, written for this repo) and a judge prompt (copied from
-ConvoMem's ``AnsweringEvaluation.scala``) must say RIGHT. Abstention passes when the model
+ConvoMem's ``AnsweringEvaluation.scala``) must say RIGHT, either alone or after a label such as
+"Answer:". The wording reply is ``[{"question", "answer"}]``, or a bare ``{"question", "answer"}``
+object (accepted in this step only). Abstention passes when the model
 abstains.
 
 Prompts are adapted from Salesforce ConvoMem (Apache-2.0); see ``prompts/`` and the repo ``NOTICE``.
@@ -53,6 +56,7 @@ import json
 import logging
 import os
 import re
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from importlib import resources
 from typing import Any
@@ -62,6 +66,7 @@ from pensieve_traces.builders.convomem._common import (
     cache_read,
     cache_write,
     open_cache_dir,
+    parse_object_reply,
     parse_reply,
     strip_think,
 )
@@ -108,6 +113,8 @@ _POOLS: dict[str, tuple[str, ...]] = {
     "abstention": ("user_fact", "assistant_fact", "preference"),
 }
 _FACT_CATEGORIES = ("user_facts", "assistant_facts", "changing_facts")
+# convomem-arena's EXPECTED_SPEAKER: who must have said the evidence of these categories.
+_EXPECTED_SPEAKER = {"user_facts": "User", "assistant_facts": "Assistant"}
 _RUBRIC_CATEGORIES = ("preferences", "implicit_connections")
 FILLER_THRESHOLD = 0.8
 ITEM_PROMPT_FILES = (
@@ -123,7 +130,12 @@ ITEM_PROMPT_FILES = (
 )
 _PROMPTS = resources.files("pensieve_traces.builders.convomem") / "prompts"
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
-_VERDICT = re.compile(r"\W*(RIGHT|WRONG)\b", re.IGNORECASE)
+# A verdict at the start of the reply, optionally after a label such as "Answer:" or "**Verdict**:".
+_VERDICT = re.compile(
+    r"\W*(?:(?:final\s+)?(?:answer|verdict|judg(?:e)?ment|result|response|evaluation|grade)\W*:\W*)?"
+    r"(RIGHT|WRONG)\b",
+    re.IGNORECASE,
+)
 _MAX_CHANGING = 6
 
 
@@ -161,6 +173,9 @@ class Stats:
     dropped_missing_fields: int = 0  # wording reply without a usable question and answer
     dropped_shared_conversation: int = 0  # two evidence messages in one conversation
     dropped_evidence_not_verbatim: int = 0
+    dropped_wrong_speaker: int = (
+        0  # user_facts said by the assistant, or assistant_facts by the user
+    )
     dropped_chronology: int = 0
     dropped_replaced_fact: int = 0  # a candidate whose message holds a value later replaced
     dropped_answer_mismatch: int = 0
@@ -218,8 +233,12 @@ class _Run:
         }
         self._filler: list[tuple[str, set[str], set[str]]] | None = None
 
-    def ask(self, prompt: str, *, json_reply: bool) -> list[Any] | None:
-        """One cached model call; ``None`` after a failed call or an unparseable JSON reply."""
+    def ask(
+        self, prompt: str, *, json_reply: bool, parse: Callable[[str], list[Any]] = parse_reply
+    ) -> list[Any] | None:
+        """One cached model call; ``None`` after a failed call or an unparseable JSON reply.
+
+        ``parse`` turns a JSON reply into a list (default: the shared tolerant ``parse_reply``)."""
         request = [{"role": "user", "content": prompt}]
         path = cache_path(self.cache, request, self.client.model) if self.cache else None
         reply = cache_read(path) if path else None
@@ -234,7 +253,7 @@ class _Run:
             return None
         if json_reply:
             try:
-                reply = parse_reply(raw)
+                reply = parse(raw)
             except (ValueError, TypeError):
                 self.stats.dropped_bad_json += 1
                 return None
@@ -380,9 +399,21 @@ def _has_value(answer: str, value: str) -> bool:
     return nums <= numbers(answer) and set(rest) <= set(words(answer))
 
 
+def _parse_wording(raw: str) -> list[Any]:
+    """The wording reply: ``[{"question", "answer"}]`` as usual, or a bare ``{"question", "answer"}``
+    object (alone or in prose), which only this step accepts."""
+    try:
+        return parse_reply(raw)
+    except (ValueError, TypeError) as exc:
+        found = parse_object_reply(raw, {"question", "answer"})
+        if found is None:
+            raise exc from None
+        return [found]
+
+
 def _wording(run: _Run, category: str, group: list[Candidate]) -> tuple[str, str] | None:
     prompt = _fill(_load(f"items_{category}.txt"), facts=_facts_text(group))
-    reply = run.ask(prompt, json_reply=True)
+    reply = run.ask(prompt, json_reply=True, parse=_parse_wording)
     if reply is None:
         return None
     entry = reply[0] if reply else None
@@ -517,6 +548,10 @@ def build_items(
                 continue
             if not all(run.verbatim(e) for e in evidence):
                 stats.dropped_evidence_not_verbatim += 1
+                continue
+            expected = _EXPECTED_SPEAKER.get(category)
+            if expected and any(e.speaker != expected for e in evidence):
+                stats.dropped_wrong_speaker += 1  # convomem-arena's wrong_evidence_speaker
                 continue
             worded = _wording(run, category, group)
             if worded is None:
