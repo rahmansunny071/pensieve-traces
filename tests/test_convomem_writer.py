@@ -10,6 +10,7 @@ import pytest
 
 from pensieve_traces import Message, RedactionUnavailableError, Session, ToolCall
 from pensieve_traces.readers.claude_code import read_project
+from pensieve_traces.writers import convomem as convomem_writer
 from pensieve_traces.writers.convomem import (
     CONVERSATIONS_FILE,
     MESSAGE_IDS_FILE,
@@ -179,6 +180,51 @@ def test_existing_target_refused_nothing_written(tmp_path: Path, existing: str) 
         write_conversations(sessions(), tmp_path, anonymizer=UpperAnonymizer())
     assert (tmp_path / existing).read_text() == "keep me"
     assert len(list(tmp_path.iterdir())) == 1
+
+
+def test_second_file_write_failure_leaves_no_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keep = tmp_path / "notes.txt"
+    keep.write_text("keep me")
+    real = convomem_writer._write_json
+    calls: list[Path] = []
+
+    def flaky(path: Path, data: object) -> None:
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real(path, data)
+
+    monkeypatch.setattr(convomem_writer, "_write_json", flaky)
+    with pytest.raises(OSError, match="disk full"):
+        write_conversations(sessions(), tmp_path, anonymizer=UpperAnonymizer())
+    assert len(calls) == 2
+    assert [p.name for p in tmp_path.iterdir()] == ["notes.txt"]
+    assert keep.read_text() == "keep me"
+
+
+def test_target_appearing_before_publish_is_kept_and_other_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids_path = tmp_path / MESSAGE_IDS_FILE
+    real = convomem_writer._write_json
+
+    def racing(path: Path, data: object) -> None:
+        real(path, data)
+        if path.name.startswith(f".{MESSAGE_IDS_FILE}"):
+            ids_path.write_text("theirs")  # the user's file shows up mid-run
+
+    monkeypatch.setattr(convomem_writer, "_write_json", racing)
+    with pytest.raises(FileExistsError):
+        write_conversations(sessions(), tmp_path, anonymizer=UpperAnonymizer())
+    assert [p.name for p in tmp_path.iterdir()] == [MESSAGE_IDS_FILE]
+    assert ids_path.read_text() == "theirs"
+
+
+def test_successful_write_leaves_no_part_files(tmp_path: Path) -> None:
+    write_conversations(sessions(), tmp_path, anonymizer=UpperAnonymizer())
+    assert sorted(p.name for p in tmp_path.iterdir()) == [CONVERSATIONS_FILE, MESSAGE_IDS_FILE]
 
 
 def test_redaction_unavailable_writes_nothing(
