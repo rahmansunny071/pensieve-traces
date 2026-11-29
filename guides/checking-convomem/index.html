@@ -1193,11 +1193,12 @@
 <h1 id="checking-a-convomem-dataset">Checking a ConvoMem dataset<a class="headerlink" href="#checking-a-convomem-dataset" title="Permanent link">&para;</a></h1>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>pensieve-traces<span class="w"> </span>check-convomem<span class="w"> </span>dataset/
 </code></pre></div>
-<p>The structure check needs no extra dependency, reads only <code>dataset/</code> and writes nothing. It prints the files and items per category folder, then every problem as <code>file[item i]: reason</code>, and exits 1 if there is any problem (0 and <code>ok</code> otherwise). It checks that:</p>
+<p>The structure check needs no extra dependency, reads only <code>dataset/</code> and writes nothing. It prints the files and items per category folder, then every problem as <code>file[item i]: reason</code>, and exits 1 if there is any problem (0 and <code>ok</code> otherwise). A JSON file nested too deeply to parse is reported as a problem, not a traceback. It checks that:</p>
 <ul>
-<li>only known category folders and <code>&lt;N&gt;_evidence</code> folders with N in that category's range exist;</li>
+<li>only known category folders and <code>&lt;N&gt;_evidence</code> folders with N in that category's range exist, written without a leading zero (convomem-arena never reads <code>01_evidence</code>);</li>
 <li>every evidence file is <code>{"evidence_items": [...]}</code> and each item has a non-empty <code>question</code>, <code>answer</code> and <code>conversations</code>, and <code>message_evidences</code> of length N;</li>
-<li>each <code>message_evidences[].text</code> is, verbatim, a message of the item's conversations, and the evidence comes from distinct conversations (as many as the conversations marked <code>containsEvidence</code>);</li>
+<li>every conversation, in evidence and filler files, has a <code>messages</code> list, and every message has a string <code>speaker</code> and <code>text</code> (convomem-arena's parsers raise <code>KeyError</code> without them);</li>
+<li>each <code>message_evidences[].text</code> is, verbatim, a message of the item's conversations, spoken by the evidence's <code>speaker</code> (compared ignoring case and surrounding spaces, like convomem-arena's <code>evidence_speaker_mismatch</code>), and the evidence comes from distinct conversations (as many as the conversations marked <code>containsEvidence</code>);</li>
 <li><code>changing_evidence</code> evidence appears in conversation order;</li>
 <li>each evidence file has a filler file of the same name, and no evidence conversation is in it.</li>
 </ul>
