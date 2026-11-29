@@ -1340,7 +1340,7 @@
 </tr>
 </tbody>
 </table>
-<p>Not covered: an address followed by a period and then a letter, digit, <code>-</code>, <code>_</code>, <code>%</code> or <code>+</code> with no space (<code>name@host.invalid.I will</code>, <code>.5</code>, <code>.2024</code>, <code>.-x</code>), which teich also misses. Phone and address matching depends on the surrounding phrasing (teich 0.3.8 replaces an address only after phrases like "I live at" or "address:"; "My address is …", "Send it to …" and "Deliver to …" are left as is). Redaction does not catch chat personal data in general: review claude.ai traces before sharing them.</p>
+<p>Not covered: an address followed by a period and then a letter, digit, <code>-</code>, <code>_</code>, <code>%</code> or <code>+</code> with no space (<code>name@host.invalid.I will</code>, <code>.5</code>, <code>.2024</code>, <code>.-x</code>), which teich also misses. Phone and address matching depends on the surrounding phrasing (teich 0.3.8 replaces an address only after phrases like "I live at" or "address:"; "My address is …", "Send it to …" and "Deliver to …" are left as is). Redaction does not catch chat personal data in general: review claude.ai traces before sharing them. Two privacy gaps are known and still open: a username learned from a home path survives as a bare word in other fields (<a href="https://github.com/rahmansunny071/pensieve-traces/issues/23">#23</a>), and an email right after a literal <code>\n</code> in malformed tool-call arguments or plain text is kept (<a href="https://github.com/rahmansunny071/pensieve-traces/issues/24">#24</a>); see <a href="../../reference/limitations/">Limitations</a>.</p>
 
 
 

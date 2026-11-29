@@ -1191,6 +1191,11 @@
 <h1 id="limitations">Limitations<a class="headerlink" href="#limitations" title="Permanent link">&para;</a></h1>
 <ul>
 <li><strong>Redaction is best-effort.</strong> It is pattern-based and misses names, health details, money amounts, card numbers, IBANs and undashed SSN-style numbers in chats, and some addresses and phone numbers. See the <a href="../../concepts/redaction/#what-redaction-covers-on-chat-content">measured coverage</a>.</li>
+<li><strong>Open privacy gaps.</strong> These are known and not fixed yet; do not share output assuming they are covered. Each entry goes away when its issue is fixed.<ul>
+<li><strong>A username learned from a home path stays elsewhere</strong> (<a href="https://github.com/rahmansunny071/pensieve-traces/issues/23">#23</a>). Redaction replaces the path (<code>/home/jdoe/app</code>), but the bare word <code>jdoe</code> survives in other fields, such as a branch name (<code>jdoe/fix-login</code>) or the output of <code>whoami</code>.</li>
+<li><strong>An email right after a literal <code>\n</code> is kept</strong> (<a href="https://github.com/rahmansunny071/pensieve-traces/issues/24">#24</a>): in malformed (non-JSON) tool-call arguments or plain text where a backslash and an <code>n</code> (two characters, not a line break) precede the address, as in <code>ok\njordan@example.invalid</code>.</li>
+</ul>
+</li>
 <li><strong>Email followed by a period and then text</strong> with no space (<code>name@host.invalid.I will</code>) is not covered.</li>
 <li><strong>The Hub's rendering of the <code>claude.ai</code> harness id is unverified</strong> (STS only lists <code>llama.app</code>).</li>
 <li><strong>OpenRouter Broadcast</strong> output is planned, not available. Other agent readers (codex, pi) are later.</li>
