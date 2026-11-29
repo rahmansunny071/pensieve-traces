@@ -16,7 +16,7 @@ session = read_session("path/to/<session>.jsonl")
 sessions = read_project("path/to/project-dir")  # *.jsonl; subagent files merge into their session
 ```
 
-Records sharing a `requestId` stay separate messages; token usage is attached only to the last one so sums are not double-counted. Malformed input raises `ClaudeCodeParseError` with the file path and line number. The reader does no redaction.
+Records sharing a `requestId` stay separate messages; token usage is attached only to the last one so sums are not double-counted. A message whose `parentUuid` names a record that yields no message (an `attachment` or `progress` record, or an assistant record with only redacted thinking) is re-parented to the nearest earlier ancestor that did, or to `None` when no such ancestor is in the session (a root, an unknown uuid or a cycle), instead of keeping a dangling id; only the two ids of dropped records are read. Malformed input raises `ClaudeCodeParseError` with the file path and line number. The reader does no redaction.
 
 ## Reading claude.ai exports
 
@@ -29,7 +29,7 @@ sessions = read_export("path/to/export-dir")  # or path/to/conversations.json
 ```
 
 - Sessions have `harness="claude.ai"` and come back in file order. There is no model name or token usage in the export.
-- Text is built from the `content` blocks (the top-level `text` is unreliable). A human turn becomes a user message; each `injected_prompt_block` (system notes such as the memory header) becomes its own `is_meta` message. An assistant turn with interleaved thinking, tool calls and results is split, in order, into assistant and tool messages.
-- Branches (edited or regenerated turns): only the path to the latest message is kept, and `Session.metadata["dropped_branch_messages"]` counts the rest.
-- Attached files and images become placeholders such as `[attached: name.pdf]`. Attachment text is dropped unless you pass `include_attachments=True`. Web results, image galleries and local resources in tool output are summarised in one line, not copied as JSON.
-- Malformed input raises `ClaudeAiParseError` with the file path and a location such as `conversations[3].chat_messages[7]`. The reader does no redaction, and injected prompt text, thinking and tool output stay in the sessions, so redact before sharing.
+- Text is built from the `content` blocks (the top-level `text` is unreliable; it is used only when a message has no `content` key at all). A human turn becomes a user message; each `injected_prompt_block` (system notes such as the memory header) becomes its own `is_meta` message. An assistant turn with interleaved thinking, tool calls and results is split, in order, into assistant and tool messages.
+- Branches (edited or regenerated turns): only the path to the latest message is kept, and `Session.metadata["dropped_branch_messages"]` counts the rest. If no message in a conversation has a `parent_message_uuid` key, the messages are chained in file order instead.
+- Attached files and images become placeholders such as `[attached: name.pdf]` (one per file: a `files[]` entry for a file that an image or document block already covers adds none). Attachment text is dropped unless you pass `include_attachments=True`. Web results, image galleries and local resources in tool output are summarised in one line, not copied as JSON.
+- Malformed input raises `ClaudeAiParseError` (including the downloaded `.zip` itself, which must be unzipped first) with the file path and a location such as `conversations[3].chat_messages[7]`. The reader does no redaction, and injected prompt text, thinking and tool output stay in the sessions, so redact before sharing.
