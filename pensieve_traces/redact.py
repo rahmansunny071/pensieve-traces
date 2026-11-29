@@ -153,6 +153,41 @@ def _redact_arguments_structured(anonymizer: Anonymizer | _EmailPeriodGuard, arg
     return json.dumps(redacted)
 
 
+_SCALARS = (str, int, float, bool, type(None))
+
+
+def _normalize_metadata(value: Any) -> Any:
+    """Return ``value`` rebuilt from JSON-typed containers so teich's ``anonymize_value`` sees all of it.
+
+    teich recurses only into ``str``, ``list`` and ``dict``; a tuple or set would pass through
+    unredacted. Tuples become lists, sets become sorted lists (by ``repr`` when the members are not
+    mutually orderable), dict keys other than ``str``/``int``/``float``/``bool``/``None`` become
+    ``str(key)`` (teich redacts string keys), and any other non-JSON value (datetime, bytes, custom
+    objects) becomes ``str(value)`` so it is redacted as text. JSON-typed input comes back equal.
+    The input is never mutated, and a :class:`RecursionError` (deep or self-referential nesting)
+    propagates, so nothing is returned unredacted.
+    """
+    if isinstance(value, _SCALARS):
+        return value
+    if isinstance(value, dict):
+        out: dict[Any, Any] = {}
+        for k, v in value.items():
+            key = k if isinstance(k, _SCALARS) else str(k)
+            if key in out:
+                raise ValueError(f"metadata keys collide after normalization: {key!r}")
+            out[key] = _normalize_metadata(v)
+        return out
+    if isinstance(value, (list, tuple)):
+        return [_normalize_metadata(v) for v in value]
+    if isinstance(value, (set, frozenset)):
+        members = [_normalize_metadata(v) for v in value]
+        try:
+            return sorted(members)
+        except TypeError:
+            return sorted(members, key=repr)
+    return str(value)
+
+
 def redact_session(session: Session, anonymizer: Anonymizer | None = None) -> Session:
     """Return a redacted deep copy of ``session``; the input is not mutated.
 
@@ -170,6 +205,11 @@ def redact_session(session: Session, anonymizer: Anonymizer | None = None) -> Se
     Tool-call arguments that are not valid JSON, or are nested deeper than the interpreter's recursion
     limit, are redacted as plain text, so no :class:`RecursionError` escapes and no original text
     survives. ``metadata`` values are not covered by this fallback.
+
+    ``metadata`` (session and message) is first normalized to JSON types (see
+    :func:`_normalize_metadata`): tuples become lists, sets become sorted lists, non-string keys of
+    other kinds and other non-JSON values become strings, so an email inside a tuple or set is
+    redacted. Two keys that collide after that raise :class:`ValueError`.
 
     Raises :class:`RedactionUnavailableError` if teich is needed but not installed.
     """
@@ -189,7 +229,7 @@ def redact_session(session: Session, anonymizer: Anonymizer | None = None) -> Se
     if out.git_branch is not None:
         out.git_branch = anon.anonymize_text(out.git_branch)
     if out.metadata:
-        out.metadata = anon.anonymize_value(out.metadata)
+        out.metadata = anon.anonymize_value(_normalize_metadata(out.metadata))
 
     for msg in out.messages:
         msg.text = anon.anonymize_text(msg.text)
@@ -198,7 +238,7 @@ def redact_session(session: Session, anonymizer: Anonymizer | None = None) -> Se
         for call in msg.tool_calls:
             call.arguments = _redact_arguments(anon, call.arguments)
         if msg.metadata:
-            msg.metadata = anon.anonymize_value(msg.metadata)
+            msg.metadata = anon.anonymize_value(_normalize_metadata(msg.metadata))
     return out
 
 

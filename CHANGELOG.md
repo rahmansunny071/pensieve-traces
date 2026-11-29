@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Redaction: session and message `metadata` is normalized to JSON types before redaction, so an email inside a tuple or set (or a non-JSON value such as a `datetime`) no longer survives `prepare_for_output`; tuples and sets become lists, other non-JSON values become text, JSON-typed metadata is unchanged (#25).
 - `convert --to convomem-conversations` and `write_conversations` write the output pair all or nothing: both files go to temporary `.part` names first and only get their final names once both were written, so a failure on the second file leaves no `conversations.json` behind and an existing file is never removed or replaced. A `--force` flag stays out of scope (existing outputs are still refused) (#41).
 - `convert` polish for claude.ai input: `convert --to sts` skips conversations with no messages with a one-line stderr note (count and ids) instead of writing header-only files that `upload` would push; the `--no-redact` warning prints once per run; the out-dir guard says "input files"; `load_sessions` accepts a `str` path; the ConvoMem export test asserts exact ids (#62).
 - ConvoMem extraction hardening: a deeply nested model reply or a directory at a cache-entry path now fails one window instead of aborting `extract_candidates`; a repeated session id raises `DuplicateSessionIdError` (a `ValueError`) from `extract_candidates` and `sessions_to_conversations_with_ids`, and `convert` reports it without a traceback (#59, #41).
