@@ -108,6 +108,16 @@
       "id": "email_semicolon",
       "role": "user",
       "text": "Use sam.lee@vexlor-mail.invalid; it works."
+    },
+    {
+      "id": "email_after_escape",
+      "role": "user",
+      "text": "Notes\\nsam.lee@vexlor-mail.invalid\\nthanks"
+    },
+    {
+      "id": "email_before_escape",
+      "role": "user",
+      "text": "Mail sam.lee@vexlor-mail.invalid\\n"
     }
   ]
 }

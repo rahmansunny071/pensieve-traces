@@ -181,7 +181,7 @@ def test_bad_window_does_not_abort() -> None:
         ('{"a":[],"b":[]}', False),
         ('{"facts":"no"}', False),
         ('"just text"', False),
-        ("Sure! Here you go: []", False),
+        ("Sure! Here you go, nothing found.", False),
         ("", False),
     ],
 )
@@ -313,3 +313,39 @@ def test_nothing_usable_condition_is_computable() -> None:
     assert st.failed_windows + st.dropped_bad_json == 2 and st.windows == 3
     _, st = run([make("a", 4)], Fake("garbage"))
     assert st.failed_windows == 0 and st.failed_windows + st.dropped_bad_json == st.windows
+
+
+def test_deeply_nested_reply_fails_one_window() -> None:
+    nested = "[" * 100_000 + "]" * 100_000
+    out, st = run([make("a", 8)], Fake(nested, [cand(indices=[0])]), window=4, overlap=0)
+    assert st.windows == 2 and st.dropped_bad_json == 1 and len(out) == 1
+
+
+def test_deeply_nested_cache_entry_is_a_miss(tmp_path: Path) -> None:
+    s = make("a", 4)
+    run([s], Fake([cand()]), cache_dir=tmp_path)
+    (entry,) = tmp_path.iterdir()
+    entry.write_text("[" * 100_000 + "]" * 100_000)
+    out, st = run([s], Fake([cand()]), cache_dir=tmp_path)
+    assert st.model_calls == 1 and st.cache_hits == 0 and len(out) == 1
+
+
+def test_directory_at_cache_entry_path_fails_one_window(tmp_path: Path) -> None:
+    s = make("a", 8)
+    fake = Fake([cand()], [cand(indices=[1])])
+    run([s], fake, window=4, overlap=0, cache_dir=tmp_path)
+    first, _ = sorted(tmp_path.iterdir())
+    first.unlink()
+    first.mkdir()  # a directory where the first window's entry belongs
+    (first / "keep").write_text("x")
+    _, st = run([s], Fake([cand()]), window=4, overlap=0, cache_dir=tmp_path)
+    assert st.windows == 2 and st.failed_windows == 1 and st.cache_hits == 1
+    assert (first / "keep").read_text() == "x"
+    assert not any(p.name.startswith(".tmp-") for p in tmp_path.iterdir())
+
+
+def test_duplicate_session_ids_raise_before_any_work(tmp_path: Path) -> None:
+    cache = tmp_path / "cache"
+    with pytest.raises(ValueError, match="duplicate session id.*'a'"):
+        extract_candidates([make("a", 2), make("b", 2), make("a", 4)], NoCalls(), cache_dir=cache)
+    assert not cache.exists()
