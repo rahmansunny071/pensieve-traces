@@ -8,14 +8,17 @@ redaction pass before any writer. Note that ``injected_prompt_block`` text (syst
 the memory header) is kept, as ``is_meta`` messages.
 
 Message text comes from ``content`` blocks, never the top-level ``text`` (it disagrees with the
-blocks in practice).
+blocks in practice). Only a message with no ``content`` key at all falls back to its top-level
+``text`` (one text block), so nothing is lost silently; ``content: null`` or ``[]`` stays empty.
 
 Human messages
     Each ``injected_prompt_block`` is its own ``is_meta=True`` user message. ``text``,
     ``document`` (``[attached: <title>]``), ``image`` (``[image]``) and unknown blocks merge, in
     block order, into one non-meta user message, which also receives placeholders for
-    ``files[]`` and ``attachments[]`` (``[attached: <file_name>]``). ``include_attachments=True``
-    appends an attachment's ``extracted_content`` after its placeholder; by default it is dropped.
+    ``files[]`` and ``attachments[]`` (``[attached: <file_name>]``). A ``files[]`` entry whose
+    ``file_uuid`` is already covered by an ``image`` / ``document`` block (or an earlier ``files[]``
+    entry) gets no second placeholder. ``include_attachments=True`` appends an attachment's
+    ``extracted_content`` after its placeholder; by default it is dropped.
 
 Assistant messages
     Consecutive ``thinking`` / ``text`` / ``tool_use`` blocks form one assistant message
@@ -38,10 +41,13 @@ Branches
     The export has no current-leaf pointer. Only one path is kept: the leaf with the latest
     ``created_at`` (ties: the later one in the file) and its ancestors, which also picks the
     root. ``Session.metadata["dropped_branch_messages"]`` counts the dropped source messages.
+    If no message of a conversation has a ``parent_message_uuid`` key at all, the messages are
+    chained in file order instead (otherwise each would be a root and only the last kept).
 
 Errors
     :class:`ClaudeAiParseError` (a ``ValueError`` with ``path`` and ``location``) is raised for
-    bad JSON or UTF-8, a non-array file, wrong structure, missing required keys, an unknown
+    bad JSON or UTF-8, a zip archive passed instead of the unzipped export (the message says to
+    unzip it first), a non-array file, wrong structure, missing required keys, an unknown
     ``sender``, bad or timezone-naive timestamps, repeated uuids, parent cycles and id collisions.
 """
 
@@ -51,6 +57,7 @@ import json
 import os
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +68,7 @@ __all__ = ["HARNESS", "ClaudeAiParseError", "read_export"]
 HARNESS = "claude.ai"
 _ROOT_PARENT = "00000000-0000-4000-8000-000000000000"
 _FILE = "conversations.json"
+_ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")  # local file header; empty archive
 
 
 class ClaudeAiParseError(ValueError):
@@ -110,9 +118,14 @@ class _Reader:
         return ts
 
     def load(self) -> list[Session]:
+        blob = self.path.read_bytes()
+        if blob.startswith(_ZIP_MAGIC):
+            raise self.fail(
+                "file",
+                f"this is a zip archive: unzip the export first, then pass the folder or its {_FILE}",
+            )
         try:
-            raw = self.path.read_bytes().decode("utf-8")
-            data = json.loads(raw)
+            data = json.loads(blob.decode("utf-8"))
         except UnicodeDecodeError as exc:
             raise self.fail("file", f"invalid UTF-8: {exc.reason}") from exc
         except (ValueError, RecursionError) as exc:
@@ -174,6 +187,9 @@ class _Reader:
         for src in srcs:  # a parent absent from the file makes a root
             if src.parent is not None and src.parent not in by_uuid:
                 src.parent = None
+        if srcs and not any("parent_message_uuid" in s.raw for s in srcs):
+            for prev, src in pairwise(srcs):  # no parent info at all: file order
+                src.parent = prev.uuid
         self.check_cycles(srcs, by_uuid, loc)
 
         path = self.select_path(srcs, by_uuid)
@@ -237,7 +253,7 @@ class _Reader:
         sender = src.raw.get("sender")
         if sender not in ("human", "assistant"):
             raise self.fail(loc, f"unknown sender {sender!r}")
-        content = src.raw.get("content")
+        content = src.raw.get("content") if "content" in src.raw else self.text_fallback(src.raw)
         if content is None:
             content = []
         if not isinstance(content, list):
@@ -249,10 +265,16 @@ class _Reader:
             return self.human(src.raw, content, loc)
         return self.assistant(content, loc)
 
+    @staticmethod
+    def text_fallback(raw: dict[str, Any]) -> list[dict[str, Any]]:
+        text = raw.get("text")
+        return [{"type": "text", "text": text}] if isinstance(text, str) and text else []
+
     def human(self, raw: dict[str, Any], blocks: list[Any], loc: str) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         user_parts: list[str] = []
         user_slot: dict[str, Any] | None = None
+        seen_files: set[str] = set()  # file_uuids that already have a placeholder
 
         def add_user(part: str) -> None:
             nonlocal user_slot
@@ -272,12 +294,16 @@ class _Reader:
                 if isinstance(text, str) and text:
                     add_user(text)
             elif btype == "document":
+                self.note_file(block, seen_files)
                 add_user(f"[attached: {_str(block.get('title')) or 'document'}]")
             elif btype == "image":
+                self.note_file(block, seen_files)
                 add_user("[image]")
             else:
                 add_user(f"[unknown block: {btype if isinstance(btype, str) else '?'}]")
         for f in self.list_of(raw, "files", loc):
+            if self.note_file(f, seen_files):
+                continue
             add_user(f"[attached: {_str(f.get('file_name')) or 'file'}]")
         for a in self.list_of(raw, "attachments", loc):
             add_user(f"[attached: {_str(a.get('file_name')) or 'attachment'}]")
@@ -287,6 +313,17 @@ class _Reader:
         if user_slot is not None:
             user_slot["text"] = "\n\n".join(user_parts)
         return out
+
+    @staticmethod
+    def note_file(item: dict[str, Any], seen: set[str]) -> bool:
+        """Record ``item``'s ``file_uuid``; true if it was already seen."""
+        fid = _str(item.get("file_uuid"))
+        if fid is None:
+            return False
+        if fid in seen:
+            return True
+        seen.add(fid)
+        return False
 
     def list_of(self, raw: dict[str, Any], key: str, loc: str) -> list[dict[str, Any]]:
         value = raw.get(key)

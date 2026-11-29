@@ -16,10 +16,13 @@ description: "Every command and flag, as printed by --help."
 
 Redaction is on by default for `convert` and `build convomem`; `--no-redact` turns it off with a warning.
 
+For Claude Code input, `convert` and `build convomem` skip a last line that is not valid JSON (a session still being written, or a truncated file) with one warning on stderr naming the file and line. Invalid JSON on any earlier line is an error.
+
 ## `pensieve-traces --help`
 
 ```text
-usage: pensieve-traces [-h] {convert,build,check-convomem,upload} ...
+usage: pensieve-traces [-h] [--version]
+                       {convert,build,check-convomem,upload} ...
 
 positional arguments:
   {convert,build,check-convomem,upload}
@@ -31,7 +34,10 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+  --version             show program's version number and exit
 ```
+
+`pensieve-traces --version` prints `pensieve-traces <version>` (the installed package version, for example `pensieve-traces 0.1.0`); include it when you report a problem.
 
 ## `pensieve-traces convert --help`
 

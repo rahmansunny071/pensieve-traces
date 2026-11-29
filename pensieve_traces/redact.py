@@ -149,6 +149,16 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def _redact_arguments(anonymizer: Anonymizer | _EmailPeriodGuard, arguments: str) -> str:
+    try:
+        return _redact_arguments_structured(anonymizer, arguments)
+    except RecursionError:
+        # Arguments nested past the interpreter's recursion limit: json.loads, deepcopy, teich's
+        # recursive anonymize_value, the equality check or json.dumps gave up. Never return the
+        # original string; redact the raw text instead (the same fallback as malformed JSON).
+        return anonymizer.anonymize_text(arguments)
+
+
+def _redact_arguments_structured(anonymizer: Anonymizer | _EmailPeriodGuard, arguments: str) -> str:
     if not arguments:
         return arguments
     try:
@@ -186,6 +196,10 @@ def redact_session(session: Session, anonymizer: Anonymizer | None = None) -> Se
     With ``anonymizer=None`` a fresh teich ``TraceAnonymizer`` is built per call, so placeholders
     are consistent within the session. Sharing one injected anonymizer across sessions links
     their placeholders.
+
+    Tool-call arguments that are not valid JSON, or are nested deeper than the interpreter's recursion
+    limit, are redacted as plain text, so no :class:`RecursionError` escapes and no original text
+    survives. ``metadata`` values are not covered by this fallback.
 
     Raises :class:`RedactionUnavailableError` if teich is needed but not installed.
     """

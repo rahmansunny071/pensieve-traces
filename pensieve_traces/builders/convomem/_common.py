@@ -28,12 +28,16 @@ def strip_think(reply: str) -> str:
 
 def parse_reply(reply: str) -> list[Any]:
     """Tolerant parse: drop a leading <think> block and one code fence, accept a list or a
-    one-list-value object. Raises ``ValueError``/``TypeError`` for anything else."""
+    one-list-value object. Raises ``ValueError``/``TypeError`` for anything else (a reply nested
+    too deeply to parse is a ``ValueError``)."""
     text = strip_think(reply)
     fence = _FENCE.match(text)
     if fence:
         text = fence.group(1).strip()
-    data = json.loads(text)
+    try:
+        data = json.loads(text)
+    except RecursionError as exc:  # a crafted, deeply nested reply
+        raise ValueError("reply is nested too deeply") from exc
     if isinstance(data, dict):
         if len(data) != 1 or not isinstance(next(iter(data.values())), list):
             raise TypeError("reply object is not a single list")
@@ -64,7 +68,7 @@ def cache_path(cache_dir: Path, messages: list[dict[str, str]], model: str) -> P
 def cache_read(path: Path) -> list[Any] | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # unreadable, corrupt or deeply nested: a miss
         return None
     if isinstance(data, dict) and data.get("version") == CACHE_FORMAT_VERSION:
         reply = data.get("reply")

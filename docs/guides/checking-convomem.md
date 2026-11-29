@@ -9,11 +9,12 @@ description: "Check the structure of a generated dataset, and run convomem-arena
 pensieve-traces check-convomem dataset/
 ```
 
-The structure check needs no extra dependency, reads only `dataset/` and writes nothing. It prints the files and items per category folder, then every problem as `file[item i]: reason`, and exits 1 if there is any problem (0 and `ok` otherwise). It checks that:
+The structure check needs no extra dependency, reads only `dataset/` and writes nothing. It prints the files and items per category folder, then every problem as `file[item i]: reason`, and exits 1 if there is any problem (0 and `ok` otherwise). A JSON file nested too deeply to parse is reported as a problem, not a traceback. It checks that:
 
-- only known category folders and `<N>_evidence` folders with N in that category's range exist;
+- only known category folders and `<N>_evidence` folders with N in that category's range exist, written without a leading zero (convomem-arena never reads `01_evidence`);
 - every evidence file is `{"evidence_items": [...]}` and each item has a non-empty `question`, `answer` and `conversations`, and `message_evidences` of length N;
-- each `message_evidences[].text` is, verbatim, a message of the item's conversations, and the evidence comes from distinct conversations (as many as the conversations marked `containsEvidence`);
+- every conversation, in evidence and filler files, has a `messages` list, and every message has a string `speaker` and `text` (convomem-arena's parsers raise `KeyError` without them);
+- each `message_evidences[].text` is, verbatim, a message of the item's conversations, spoken by the evidence's `speaker` (compared ignoring case and surrounding spaces, like convomem-arena's `evidence_speaker_mismatch`), and the evidence comes from distinct conversations (as many as the conversations marked `containsEvidence`);
 - `changing_evidence` evidence appears in conversation order;
 - each evidence file has a filler file of the same name, and no evidence conversation is in it.
 

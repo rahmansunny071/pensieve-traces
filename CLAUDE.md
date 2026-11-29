@@ -63,6 +63,9 @@ uv sync --locked --extra dev    # same lockfile CI uses
 4. If pyproject.toml defines the `redact` extra: uv sync --locked --extra dev --extra redact,
    then uv run --no-sync pytest -q again, so tests that need teich run instead of skipping
    (CI job "Tests (redact)"). Re-sync with --extra dev afterwards if you continue working.
+5. uv sync --locked --extra docs, then NO_MKDOCS_2_WARNING=1 uv run --no-sync mkdocs build --strict
+   (CI job "Docs build"; it runs on Python 3.12). Re-sync with --extra dev afterwards if you
+   continue working.
 
 If ci.yml changes, update this list to match. Never "fix" a failure by
 changing lint rules, the ruff pin, or skipping tests.

@@ -208,3 +208,27 @@ def test_real_teich_redacts_and_ids_unique(tmp_path: Path) -> None:
     assert "jdoe.private@corp-mail.io" not in text
     convs = json.loads(text)["evidence_items"][0]["conversations"]
     assert len({c["id"] for c in convs}) == 2
+
+
+def test_duplicate_session_ids_rejected(tmp_path: Path) -> None:
+    a, b = sessions()[0], sessions()[0]
+    for call in (
+        lambda: sessions_to_conversations_with_ids([a, b]),
+        lambda: sessions_to_conversations([a, b]),
+        lambda: write_conversations([a, b], tmp_path, redact=False),
+    ):
+        with pytest.raises(ValueError, match=f"duplicate session id.*{a.id!r}"):
+            call()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_duplicate_id_message_lists_at_most_three() -> None:
+    ss = [s for i in range(5) for s in (_named(f"s{i}"), _named(f"s{i}"))]
+    with pytest.raises(ValueError, match=r"'s0', 's1', 's2' \(and 2 more\)"):
+        sessions_to_conversations_with_ids(ss)
+
+
+def _named(sid: str) -> Session:
+    return Session(
+        id=sid, harness="claude_code", messages=[Message(id=f"{sid}-m", role="user", text="hi")]
+    )

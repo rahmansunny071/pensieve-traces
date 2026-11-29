@@ -128,6 +128,42 @@ def test_non_json_arguments_fall_back_to_text():
     assert "jdoe" not in out.messages[1].tool_calls[0].arguments
 
 
+def _deep_args(secret: str, *, levels: int | None = None) -> str:
+    n = levels if levels is not None else sys.getrecursionlimit() * 5
+    return '{"a":' * n + json.dumps(secret) + "}" * n
+
+
+def test_deeply_nested_arguments_fall_back_to_text_and_stay_redacted():
+    secret = SECRETS["GH_TOKEN"]
+    raw = _deep_args(secret)
+    assert raw.count("{") > sys.getrecursionlimit()
+    out = _args_out(raw)
+    assert secret not in out
+    assert out != raw
+
+
+def test_deeply_nested_arguments_via_prepare_for_output():
+    secret = SECRETS["ANT_KEY"]
+    session = load_session()
+    session.messages[1].tool_calls[0].arguments = _deep_args(secret)
+    out = prepare_for_output(session, anonymizer=StubAnonymizer())
+    assert secret not in out.to_json()
+
+
+def test_deeply_nested_arguments_with_a_duplicate_key_do_not_leak():
+    secret = SECRETS["AWS_KEY"]
+    n = sys.getrecursionlimit() * 5
+    raw = '{"k": "' + secret + '", "k": ' + '{"a":' * n + '"x"' + "}" * n + "}"
+    assert secret not in _args_out(raw)
+
+
+def test_shallow_nesting_still_redacts_structurally():
+    secret = SECRETS["GH_TOKEN"]
+    out = _args_out(_deep_args(secret, levels=20))
+    assert secret not in out
+    json.loads(out)
+
+
 def _args_out(raw: str) -> str:
     session = load_session()
     session.messages[1].tool_calls[0].arguments = raw
@@ -285,6 +321,13 @@ def test_real_teich_arguments(real_session):
     assert "Zq8vT3mXk91pLw" not in calls[1].arguments
     # numeric secret value under a key-aware name
     assert "7340192856" not in calls[2].arguments
+
+
+def test_real_teich_deeply_nested_arguments(real_session):
+    secret = SECRETS["GH_TOKEN"]
+    real_session.messages[1].tool_calls[0].arguments = _deep_args(secret)
+    out = redact_session(real_session)
+    assert secret not in out.to_json()
 
 
 def test_real_teich_placeholders_are_consistent(real_session):
