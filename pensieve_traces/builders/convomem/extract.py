@@ -17,7 +17,8 @@ one reaching the end. The model sees window-local indices ``[0] .. [n-1]``; :cla
 stores the conversation-global ``positions`` as well as the message ids.
 
 Replies are cached per window (see :func:`extract_candidates`). A window whose model call fails is
-skipped and counted in ``ExtractStats.failed_windows``; one bad window never aborts the run.
+skipped and counted in ``ExtractStats.failed_windows``; one bad window never aborts the run. That
+includes a reply that cannot be cached (for example a directory sitting at the entry path).
 ``dropped_bad_json`` counts windows whose reply was unparseable. So a caller (#55) must treat
 ``failed_windows + dropped_bad_json == windows`` (nothing usable came back) as an error.
 Ollama's small default context can silently truncate oversized prompts.
@@ -44,7 +45,10 @@ from pensieve_traces.builders.convomem._common import (
 )
 from pensieve_traces.builders.llm import ChatClient, ModelClientError
 from pensieve_traces.model import Session
-from pensieve_traces.writers.convomem import sessions_to_conversations_with_ids
+from pensieve_traces.writers.convomem import (
+    check_unique_session_ids,
+    sessions_to_conversations_with_ids,
+)
 
 __all__ = [
     "CACHE_FORMAT_VERSION",
@@ -209,10 +213,16 @@ def extract_candidates(
     validated again on every load. The directory is created if missing
     (``NotADirectoryError`` if the path is a file, before any model call). Only those files are
     created or replaced (atomically); nothing else is listed or deleted. A corrupt entry is a
-    miss and is replaced. Windows whose call or parse failed are not cached.
+    miss and is replaced. Windows whose call or parse failed are not cached. If a reply cannot be
+    written (a directory at the entry path, a read-only cache) that window counts in
+    ``failed_windows`` and a warning is logged; the run continues.
+
+    Raises ``DuplicateSessionIdError`` (a ``ValueError``) if two sessions share an id, before the
+    cache directory is created or any model call.
     """
     if window < 1 or not 0 <= overlap < window:
         raise ValueError("need window >= 1 and 0 <= overlap < window")
+    check_unique_session_ids(sessions)
     stats = stats if stats is not None else ExtractStats()
     cache = open_cache_dir(cache_dir)
 
@@ -247,7 +257,12 @@ def extract_candidates(
                     stats.dropped_bad_json += 1
                     continue
                 if path:
-                    cache_write(path, reply)
+                    try:
+                        cache_write(path, reply)
+                    except (OSError, RecursionError) as exc:
+                        log.warning("extract_candidates: cannot cache %s: %s", path.name, exc)
+                        stats.failed_windows += 1
+                        continue
             for item in reply:
                 ok = _validate(item, len(chunk), stats)
                 if ok is None:

@@ -313,6 +313,24 @@ def test_missing_usage_keys_default_to_zero(tmp_path):
     assert read_session(p).messages[0].usage == Usage()
 
 
+@pytest.mark.parametrize(
+    "key",
+    ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"],
+)
+def test_negative_usage_count_raises_parse_error(tmp_path, key):
+    p = write_lines(tmp_path, json.dumps(user_rec("ok")), json.dumps(asst_rec(usage={key: -1})))
+    with pytest.raises(ClaudeCodeParseError, match=f"usage.{key} is negative") as ei:
+        read_session(p)
+    assert ei.value.line == 2
+    assert ei.value.path == str(p)
+
+
+def test_zero_usage_counts_are_accepted(tmp_path):
+    usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": None}
+    p = write_lines(tmp_path, json.dumps(asst_rec(usage=usage)))
+    assert read_session(p).messages[0].usage == Usage()
+
+
 def _req_asst(uuid, parent, content, out, rid="req-1"):
     rec = asst_rec(uuid, usage={"output_tokens": out}, requestId=rid, parentUuid=parent)
     rec["message"]["content"] = content
@@ -389,6 +407,27 @@ def test_cross_file_repeated_record_skips_all_derived_messages(tmp_path):
     write_lines(tmp_path, json.dumps(again), name="b.jsonl")
     (s,) = read_project(tmp_path)
     assert [(m.id, m.text) for m in s.messages] == [("u1", "hi")]
+
+
+def test_cross_file_message_id_collision_raises(tmp_path):
+    blocks = [{"type": "tool_result", "tool_use_id": "c"}] * 2  # record "x" -> x#0 and x
+    write_lines(
+        tmp_path,
+        json.dumps(user_rec("x", sessionId="S", message={"content": blocks})),
+        name="a.jsonl",
+    )
+    write_lines(
+        tmp_path,
+        json.dumps(user_rec("y", sessionId="S")),
+        json.dumps(user_rec("x#0", sessionId="S")),
+        name="b.jsonl",
+    )
+    with pytest.raises(ClaudeCodeParseError) as ei:
+        read_project(tmp_path)
+    err = ei.value
+    assert (Path(err.path).name, err.line) == ("b.jsonl", 2)
+    assert "'x#0'" in err.reason and "a.jsonl" in err.reason and "line 1" in err.reason
+    assert "a.jsonl" in str(err) and "b.jsonl" in str(err)
 
 
 def test_usage_not_double_counted_across_merged_files(tmp_path):
