@@ -243,6 +243,56 @@ def test_changing_equal_neighbouring_values_are_not_a_change() -> None:
     assert items == [] and client.calls == [] and st.dropped_chronology == 0
 
 
+@pytest.mark.parametrize(
+    "first,second,is_change",
+    [
+        ("Lisbon", "moved to Lisbon last spring", False),
+        ("moved to Lisbon last spring", "Lisbon", False),
+        ("1000", "1,000 dollars", False),
+        ("$25k", "25k", False),
+        ("Lisbon", "Porto", True),
+        ("1000", "1500", True),
+        ("1000 dollars", "1000 euros", True),
+        ("car", "no car", True),
+        ("Lisbon", "no longer Lisbon", True),
+    ],
+)
+def test_changing_values_compare_by_meaning_not_wording(first, second, is_change) -> None:
+    a, b, f = world()
+    cands = [
+        cand(a, "changing_value", [4], subject="home", value=first),
+        cand(b, "changing_value", [0], subject="home", value=second),
+    ]
+    client = all_categories_router(**{TASKS["changing_facts"]: qa("Where do I live?", second)})
+    items, _ = run(cands, [a, b, f], client, verify=False)
+    assert bool(of(items, "changing_facts")) is is_change
+
+
+def test_a_replaced_fact_is_never_evidence_outside_changing_facts() -> None:
+    a, b, f = world()
+    changing = [
+        cand(a, "changing_value", [4], subject="rent", value="1000"),
+        cand(b, "changing_value", [0], subject="rent", value="1500"),
+    ]
+    old = cand(a, "user_fact", [4], statement="rent is 1000 a month")  # message of the old value
+    new = cand(b, "user_fact", [0], statement="rent is 1500 a month")  # message of the current one
+    client = all_categories_router(groups=[{"indices": [0]}])
+    items, st = run([*changing, old], [a, b, f], client, verify=False)
+    assert of(items, "user_facts") == [] and not of(items, "implicit_connections")
+    assert st.dropped_replaced_fact == 1 and len(of(items, "changing_facts")) == 1
+    client = all_categories_router(groups=[{"indices": [0]}])
+    items, st = run([*changing, new], [a, b, f], client, verify=False)
+    assert len(of(items, "user_facts")) == 1 and st.dropped_replaced_fact == 0
+
+
+def test_a_fact_in_a_message_that_was_never_replaced_is_kept() -> None:
+    a, b, f = world()
+    only_once = [cand(a, "changing_value", [4], subject="rent", value="1000")]
+    client = all_categories_router(groups=[{"indices": [0]}])
+    items, st = run([*only_once, cand(a, "user_fact", [4])], [a, b, f], client, verify=False)
+    assert len(of(items, "user_facts")) == 1 and st.dropped_replaced_fact == 0
+
+
 def test_changing_keeps_latest_six() -> None:
     sessions = [make(f"s{i}", [f"The code is {i}00 now."], day=i + 1) for i in range(8)]
     cands = [
