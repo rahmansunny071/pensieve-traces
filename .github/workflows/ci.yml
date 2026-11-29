@@ -77,3 +77,18 @@ jobs:
         run: uvx ruff@${{ env.RUFF_VERSION }} check .
       - name: ruff format
         run: uvx ruff@${{ env.RUFF_VERSION }} format --check .
+
+  # Same strict build as docs.yml, but on every PR, so a broken link or a missing page
+  # fails before merge instead of when the deploy runs.
+  docs:
+    name: Docs build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install (locked, with docs)
+        run: uv sync --locked --extra docs --python 3.12
+      - name: mkdocs build --strict
+        run: NO_MKDOCS_2_WARNING=1 uv run --no-sync mkdocs build --strict

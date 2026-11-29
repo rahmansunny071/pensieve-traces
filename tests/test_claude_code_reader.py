@@ -134,7 +134,7 @@ def test_system_records():
     assert seq(s) == [
         ("u1", "user", None, "hi"),
         ("sy1", "system", "u1", "Conversation compacted"),
-        ("sy3", "system", "sy2", "no subtype"),
+        ("sy3", "system", "sy1", "no subtype"),  # sy2 yields no message: re-parented
     ]
     assert s.messages[1].metadata == {"subtype": "compact_boundary"}
     assert s.messages[2].metadata == {}
@@ -360,7 +360,7 @@ def test_user_record_with_text_and_two_tool_results(tmp_path):
     ]
     s = read_session(write_lines(tmp_path, json.dumps(rec)))
     assert seq(s) == [
-        ("u2#0", "user", "a1", "note"),
+        ("u2#0", "user", None, "note"),  # a1 is not in the session
         ("u2#1", "tool", "u2#0", "r1"),
         ("u2", "tool", "u2#1", "r2"),
     ]
@@ -580,3 +580,129 @@ def test_message_less_last_record_usage_beats_earlier_copy_in_later_file(tmp_pat
     (s,) = read_project(tmp_path)
     assert [m.id for m in s.messages] == ["a1"]
     assert s.messages[0].usage == Usage(output_tokens=9)
+
+
+# -- re-parenting over message-less records ------------------------------------------------
+
+
+def _dump(*recs: dict) -> list[str]:
+    return [json.dumps(r) for r in recs]
+
+
+def _redacted_rec(uuid, parent):
+    return asst_rec(
+        uuid, parentUuid=parent, message={"content": [{"type": "redacted_thinking", "data": "x"}]}
+    )
+
+
+def _parents(session):
+    return {m.id: m.parent_id for m in session.messages}
+
+
+@pytest.mark.parametrize("rtype", ["attachment", "progress"])
+def test_dropped_record_parent_is_skipped(tmp_path, rtype):
+    dropped = {"type": rtype, "uuid": "d1", "parentUuid": "u1", "data": "SENTINEL-body"}
+    path = write_lines(
+        tmp_path,
+        *_dump(user_rec("u1"), dropped, asst_rec("a1", parentUuid="d1")),
+    )
+    s = read_session(path)
+    assert _parents(s) == {"u1": None, "a1": "u1"}
+    assert s.parent_of(s.messages[1]) is s.messages[0]
+    assert "SENTINEL" not in s.to_json()
+
+
+def test_redacted_thinking_only_parent_is_skipped(tmp_path):
+    path = write_lines(
+        tmp_path,
+        *_dump(user_rec("u1"), _redacted_rec("r1", "u1"), user_rec("u2", parentUuid="r1")),
+    )
+    assert _parents(read_session(path)) == {"u1": None, "u2": "u1"}
+
+
+def test_chain_through_two_message_less_records(tmp_path):
+    path = write_lines(
+        tmp_path,
+        *_dump(
+            user_rec("u1"),
+            {"type": "progress", "uuid": "d1", "parentUuid": "u1"},
+            _redacted_rec("r1", "d1"),
+            asst_rec("a1", parentUuid="r1"),
+        ),
+    )
+    assert _parents(read_session(path)) == {"u1": None, "a1": "u1"}
+
+
+def test_message_less_record_at_root_gives_none(tmp_path):
+    path = write_lines(
+        tmp_path,
+        *_dump(
+            {"type": "attachment", "uuid": "d1", "parentUuid": None},
+            user_rec("u1", parentUuid="d1"),
+        ),
+    )
+    assert _parents(read_session(path)) == {"u1": None}
+
+
+def test_unknown_parent_becomes_none(tmp_path):
+    path = write_lines(tmp_path, *_dump(user_rec("u1", parentUuid="nowhere")))
+    assert _parents(read_session(path)) == {"u1": None}
+
+
+def test_kept_message_parent_unchanged(tmp_path):
+    path = write_lines(tmp_path, *_dump(user_rec("u1"), asst_rec("a1", parentUuid="u1")))
+    assert _parents(read_session(path)) == {"u1": None, "a1": "u1"}
+
+
+def test_multi_part_record_only_first_part_is_reparented(tmp_path):
+    two = user_rec("u2", parentUuid="d1")
+    two["message"]["content"] = [
+        {"type": "text", "text": "hello"},
+        {"type": "tool_result", "tool_use_id": "c1", "content": "r1"},
+    ]
+    path = write_lines(
+        tmp_path,
+        *_dump(user_rec("u1"), {"type": "progress", "uuid": "d1", "parentUuid": "u1"}, two),
+    )
+    assert _parents(read_session(path)) == {"u1": None, "u2#0": "u1", "u2": "u2#0"}
+
+
+def test_parent_cycle_among_message_less_records_terminates(tmp_path):
+    path = write_lines(
+        tmp_path,
+        *_dump(
+            {"type": "progress", "uuid": "d1", "parentUuid": "d2"},
+            {"type": "progress", "uuid": "d2", "parentUuid": "d1"},
+            user_rec("u1", parentUuid="d1"),
+            {"type": "progress", "uuid": "d3", "parentUuid": "d3"},
+            user_rec("u2", parentUuid="d3"),
+        ),
+    )
+    assert _parents(read_session(path)) == {"u1": None, "u2": None}
+
+
+def test_dropped_record_with_odd_link_fields_is_ignored(tmp_path):
+    path = write_lines(
+        tmp_path,
+        *_dump(
+            {"type": "progress", "uuid": "d1", "parentUuid": 5},
+            {"type": "progress", "uuid": 7, "parentUuid": "u1"},
+            user_rec("u1", parentUuid="d1"),
+        ),
+    )
+    assert _parents(read_session(path)) == {"u1": None}
+
+
+def test_parent_resolved_across_files_of_one_session(tmp_path):
+    main = [user_rec("u1", sessionId="S"), asst_rec("a1", parentUuid="u1", sessionId="S")]
+    main[0]["timestamp"] = "2026-03-01T10:00:00Z"
+    main[1]["timestamp"] = "2026-03-01T10:00:02Z"
+    side = [
+        {"type": "progress", "uuid": "d1", "parentUuid": "a1", "sessionId": "S"},
+        user_rec("s1", parentUuid="d1", sessionId="S"),
+    ]
+    side[1]["timestamp"] = "2026-03-01T10:00:03Z"
+    write_lines(tmp_path, *_dump(*main), name="S.jsonl")
+    write_lines(tmp_path, *_dump(*side), name="agent-x.jsonl")
+    (s,) = read_project(tmp_path)
+    assert _parents(s) == {"u1": None, "a1": "u1", "s1": "a1"}
