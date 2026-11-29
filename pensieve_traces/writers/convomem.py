@@ -10,6 +10,11 @@ user prompts and assistant prose are kept: meta messages, sidechain messages, sy
 tool results and empty or whitespace-only turns are dropped. With ``tool_activity="summarize"`` each
 tool call adds a one-line ``[ran NAME: ARG]`` to its assistant turn; ``"drop"`` omits them.
 
+Session ids must be unique: :func:`check_unique_session_ids` raises
+:class:`DuplicateSessionIdError` (a ``ValueError``) for a repeated id, since two conversations with
+one id would break the message-ID map. The CLI's ``build convomem`` drops repeats before this point
+(first input wins); an API caller must dedupe itself.
+
 The message-ID map ``{conversation id: [canonical message id, ...]}`` is index-aligned with each
 conversation's ``messages`` so later Q/A generation (#8) can point evidence at exact messages.
 
@@ -31,6 +36,8 @@ from pensieve_traces.redact import Anonymizer, _default_anonymizer, prepare_for_
 __all__ = [
     "CONVERSATIONS_FILE",
     "MESSAGE_IDS_FILE",
+    "DuplicateSessionIdError",
+    "check_unique_session_ids",
     "sessions_to_conversations",
     "sessions_to_conversations_with_ids",
     "write_conversations",
@@ -41,6 +48,26 @@ MESSAGE_IDS_FILE = "conversations.message_ids.json"
 _TOOL_MODES = ("summarize", "drop")
 _ARG_LIMIT = 80
 _SPEAKERS = {Role.USER: "User", Role.ASSISTANT: "Assistant"}
+
+
+class DuplicateSessionIdError(ValueError):
+    """The same session id appears more than once in the input."""
+
+
+def check_unique_session_ids(sessions: list[Session]) -> None:
+    """Raise :class:`DuplicateSessionIdError` if two sessions share an id (up to 3 are named)."""
+    seen: set[str] = set()
+    repeated: list[str] = []
+    for session in sessions:
+        if session.id in seen and session.id not in repeated:
+            repeated.append(session.id)
+        seen.add(session.id)
+    if repeated:
+        shown = ", ".join(repr(i) for i in repeated[:3])
+        more = f" (and {len(repeated) - 3} more)" if len(repeated) > 3 else ""
+        raise DuplicateSessionIdError(
+            f"duplicate session id(s): {shown}{more}; each session may be passed once"
+        )
 
 
 def _tool_line(name: str, arguments: str) -> str:
@@ -67,7 +94,11 @@ def _message_text(msg: Message, tool_activity: str) -> str:
 def sessions_to_conversations_with_ids(
     sessions: list[Session], tool_activity: str = "summarize"
 ) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
-    """Map ``sessions`` to ``(conversations, message_id_map)``. Does not redact."""
+    """Map ``sessions`` to ``(conversations, message_id_map)``. Does not redact.
+
+    Raises :class:`DuplicateSessionIdError` if two sessions share an id.
+    """
+    check_unique_session_ids(sessions)
     if tool_activity not in _TOOL_MODES:
         raise ValueError(f"tool_activity must be one of {_TOOL_MODES}, not {tool_activity!r}")
     ordered = sorted(sessions, key=lambda s: (s.started_at is None, s.started_at, s.id))
@@ -113,8 +144,10 @@ def write_conversations(
     Redacts by default, with ONE anonymizer shared across all sessions so placeholders are
     consistent across conversations. Raises :class:`~pensieve_traces.RedactionUnavailableError`
     if teich is needed but missing, and ``FileExistsError`` if either target exists; in both
-    cases nothing is written. ``out_dir`` must exist.
+    cases nothing is written. Raises :class:`DuplicateSessionIdError` (before any redaction or
+    write) if two sessions share an id. ``out_dir`` must exist.
     """
+    check_unique_session_ids(sessions)
     if redact and anonymizer is None:
         anonymizer = _default_anonymizer()
     prepared = [prepare_for_output(s, redact=redact, anonymizer=anonymizer) for s in sessions]

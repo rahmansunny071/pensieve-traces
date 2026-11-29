@@ -174,6 +174,20 @@ def test_truncated_last_line_warns_and_converts_the_folder(
     assert "s2.jsonl:2:" in err and "secret-tail" not in err
 
 
+def test_version_prints_the_installed_version(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as ei:
+        cli.main(["--version"])
+    assert ei.value.code == 0
+    out = capsys.readouterr().out
+    assert out == f"pensieve-traces {importlib.metadata.version('pensieve-traces')}\n"
+
+
+def test_subcommands_unchanged_by_version_flag(tmp_path: Path, fake_teich: None) -> None:
+    with pytest.raises(SystemExit) as ei:
+        cli.main(["convert"])
+    assert ei.value.code == 2
+
+
 def test_unknown_target_rejected(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as exc:
         run(str(SESSION), "--to", "nope", "--out", str(tmp_path))
@@ -501,3 +515,17 @@ def test_sidechain_only_session_is_empty_unless_sidechains_included() -> None:
     side = Session(id="s", messages=[Message(id="m", role=Role.USER, text="x", is_sidechain=True)])
     assert cli._drop_empty([side], include_sidechains=False) == []
     assert cli._drop_empty([side], include_sidechains=True) == [side]
+
+
+def test_convomem_duplicate_session_ids_fail_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sessions = cli.load_sessions(CONVOMEM)
+    monkeypatch.setattr(cli, "load_sessions", lambda *a, **k: [*sessions, sessions[0]])
+    out = tmp_path / "out"
+    assert (
+        run(str(CONVOMEM), "--to", "convomem-conversations", "--no-redact", "--out", str(out)) == 1
+    )
+    err = capsys.readouterr().err
+    assert "pensieve-traces: error: duplicate session id" in err and "Traceback" not in err
+    assert not out.exists() or list(out.iterdir()) == []

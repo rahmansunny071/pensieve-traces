@@ -24,6 +24,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from pensieve_traces import upload as hub_upload
+from pensieve_traces._version import __version__
 from pensieve_traces.builders.convomem import (
     build_items,
     extract_candidates,
@@ -51,7 +52,10 @@ from pensieve_traces.redact import (
     prepare_for_output,
 )
 from pensieve_traces.writers import convomem, sts
-from pensieve_traces.writers.convomem import sessions_to_conversations_with_ids
+from pensieve_traces.writers.convomem import (
+    DuplicateSessionIdError,
+    sessions_to_conversations_with_ids,
+)
 
 # Every writer has this signature; add one entry per ``--to`` target.
 Writer = Callable[..., None]
@@ -527,6 +531,7 @@ def _build_convomem(args: argparse.Namespace) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pensieve-traces")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     conv = sub.add_parser("convert", help="convert session traces to a shareable format")
     conv.add_argument(
@@ -623,7 +628,13 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         args.func(args)
-    except (CliError, ClaudeCodeParseError, ClaudeAiParseError, OSError) as exc:
+    except (
+        CliError,
+        ClaudeCodeParseError,
+        ClaudeAiParseError,
+        DuplicateSessionIdError,
+        OSError,
+    ) as exc:
         print(f"pensieve-traces: error: {exc}", file=sys.stderr)
         return 1
     return 0
