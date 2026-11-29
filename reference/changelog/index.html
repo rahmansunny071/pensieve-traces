@@ -1284,6 +1284,7 @@
 <h1 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h1>
 <h2 id="unreleased">Unreleased<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <ul>
+<li>Claude Code reader: a message-id collision between files of one session (crafted input such as a record uuid <code>x#0</code> next to a multi-part record <code>x</code>) raises <code>ClaudeCodeParseError</code> naming both files and lines, instead of a bare <code>ValueError</code> from <code>Session</code> (#18).</li>
 <li>Redaction: tool-call arguments nested deeper than the recursion limit are redacted as plain text instead of raising <code>RecursionError</code> (#26).</li>
 <li><code>check-convomem</code> also checks each conversation's <code>messages</code> and each message's <code>speaker</code> and <code>text</code> (evidence and filler files), mirrors convomem-arena's <code>evidence_speaker_mismatch</code>, rejects <code>01_evidence</code> folders, and reports deeply nested JSON as a problem instead of a traceback; the main-path test asserts real <code>build convomem</code> output passes (#71).</li>
 <li><code>convert --to sts</code> is all or nothing: a failure leaves no new files (only this run's temporary files are removed, existing files are never touched), and session ids that differ only in case are refused; the writer-level redaction test uses an anonymizer that changes values, and the entry-point test reads the installed metadata. <code>is_error</code> stays dropped (STS has no field for it) (#36).</li>
