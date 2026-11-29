@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Test pins that a ConvoMem write gives one placeholder per value across all sessions and sources (a Claude Code session and a claude.ai chat sharing an email and a home path), and different values different placeholders; no behaviour change (#49).
 - ConvoMem builder: `parse_reply` accepts a model reply that wraps its JSON in prose ("Here is what I found: [...] Let me know..."), taking the last JSON list of objects (or single-list object) in it, also from a fenced block, never a fragment of a cut-off reply; pure-JSON replies and the error types for unusable replies are unchanged, so the "unparseable replies" count keeps its meaning (#91).
 - Redaction replaces an email address next to a literal backslash escape (`\n`, `\r` or `\t`, two characters), such as `mail a@b.invalid\n` in truncated JSON tool arguments or `notes\nsam@b.invalid` in text (teich 0.3.8 skips any address in a segment with a backslash), with the same placeholder as the bare address, in every field and in the non-JSON arguments fallback; Windows paths and other text are unchanged byte for byte (`_EmailPeriodGuard` in `redact.py`); docs and pinned coverage rows updated (#24).
 - Redaction: session and message `metadata` is normalized to JSON types before redaction, so an email inside a tuple or set (or a non-JSON value such as a `datetime`) no longer survives `prepare_for_output`; tuples and sets become lists, other non-JSON values become text, JSON-typed metadata is unchanged (#25).
