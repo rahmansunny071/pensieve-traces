@@ -1381,6 +1381,7 @@
 </tbody>
 </table>
 <p>Redaction is on by default for <code>convert</code> and <code>build convomem</code>; <code>--no-redact</code> turns it off with a warning.</p>
+<p>For Claude Code input, <code>convert</code> and <code>build convomem</code> skip a last line that is not valid JSON (a session still being written, or a truncated file) with one warning on stderr naming the file and line. Invalid JSON on any earlier line is an error.</p>
 <h2 id="pensieve-traces-help"><code>pensieve-traces --help</code><a class="headerlink" href="#pensieve-traces-help" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>usage: pensieve-traces [-h] {convert,build,check-convomem,upload} ...
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>

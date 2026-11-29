@@ -1205,6 +1205,7 @@
 </code></pre></div>
 <ul>
 <li>Input is detected: a directory of <code>*.jsonl</code> files or one session file is Claude Code. A directory with <code>conversations.json</code> and no <code>*.jsonl</code> (or a file named <code>conversations.json</code>) is a <a href="../claude-ai/">claude.ai export</a>. A directory holding both is refused as ambiguous, and one holding neither is an error. <code>--from claude-code</code> or <code>--from claude-ai</code> forces the reader.</li>
+<li>A last line that is not valid JSON in a session file (the session is still being written, or the file was cut short by a crash or a copy) is skipped with one warning on stderr that names the file and line; the rest of the file and the other sessions in the folder are converted. Invalid JSON on any earlier line is still an error. The same applies to <code>build convomem</code>.</li>
 <li>Redaction is on by default. Without the <code>redact</code> extra the command exits with an error and writes nothing; pass <code>--no-redact</code> to write unredacted output (a warning is printed).</li>
 <li><code>--out</code> must not be the input directory (or inside it), nor the directory of an input file (for an export, its directory): Claude Code names sessions <code>&lt;session id&gt;.jsonl</code>, so writing there would overwrite the originals. The command refuses and writes nothing.</li>
 <li>Sidechain (subagent) messages are skipped; add <code>--include-sidechains</code> to keep them.</li>
