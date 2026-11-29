@@ -18,4 +18,4 @@ Unzip the downloaded export first: with `--from claude-ai`, passing the `.zip` i
 `--out` equal to the export directory, inside it, or equal to the directory of a `conversations.json` input is refused, as for Claude Code input (the message says the input files must not be overwritten). What the reader keeps and drops is described under [Readers](../concepts/readers.md#reading-claudeai-exports).
 
 !!! warning "Chats hold personal data"
-    Redaction does not catch chat personal data in general (names, health details, money amounts, card numbers and more). See [Redaction and privacy](../concepts/redaction.md) and review claude.ai traces before sharing them.
+    Redaction does not catch chat personal data in general (names, health details, money amounts, bank account numbers and more). See [Redaction and privacy](../concepts/redaction.md) and review claude.ai traces before sharing them.

@@ -1,4 +1,4 @@
-"""Pinned coverage of ``redact_session`` (teich plus the email-before-period pre-pass) on chat-style
+"""Pinned coverage of ``redact_session`` (teich plus pensieve-traces' pre-passes) on chat-style
 personal data (needs the `redact` extra).
 
 A kind counts as replaced when its exact value is gone from that message's redacted text. The
@@ -56,12 +56,12 @@ EXPECTED_COVERAGE = {
     "email_after_escape": True,  # literal backslash-n (two characters) next to the address
     "email_before_escape": True,
     "ssn_dashed": True,
+    "ssn_undashed": True,  # after "SSN" / "social security number" (checksum rules, #66)
+    "iban": True,
+    "card_number": True,
     "phone_call_me_at_10_digit": True,
     "address_after_i_live_at": True,
-    "ssn_undashed": False,
     "address_send_it_to": False,
-    "iban": False,
-    "card_number": False,
     "phone_my_phone_is_7_digit": False,
     "person_name": False,
     "health_detail": False,

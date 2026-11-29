@@ -8,7 +8,9 @@ redaction cannot run.
 teich 0.3.8 leaves an email address unredacted when a period follows it directly (``mail a@b.invalid.``);
 :class:`_EmailPeriodGuard` closes that gap before teich runs, with the same placeholder as the bare
 address. The same guard redacts an address next to a literal backslash escape (``\\n``, ``\\r``, ``\\t``),
-which teich skips. Redaction is best-effort pattern matching: review anything before you publish it. It was tuned
+which teich skips. :class:`_ChatPiiGuard` then replaces payment card numbers (Luhn check), IBANs (mod 97)
+and an undashed SSN-style number after "SSN" in teich's output (``redacted_card_N``,
+``redacted_iban_N``, ``redacted_ssn_N``). Redaction is best-effort pattern matching: review anything before you publish it. It was tuned
 on coding sessions and misses much chat personal data (see the docs page "Redaction and privacy", docs/concepts/redaction.md).
 """
 
@@ -18,6 +20,7 @@ import copy
 import json
 import re
 import warnings
+import weakref
 from collections.abc import Iterable, Iterator
 from pathlib import PurePosixPath
 from typing import Any, Protocol
@@ -278,6 +281,127 @@ def _value_strings(value: Any) -> Iterator[str]:
             yield from _value_strings(v)
 
 
+# Chat personal data that teich 0.3.8 misses and that a checksum or a trigger word identifies without
+# a model: payment card numbers (Luhn), IBANs (mod 97) and an undashed SSN-style number after "SSN"
+# or "social security number". Names, health details, money amounts, and addresses and phone numbers
+# outside teich's trigger phrases need a model or a human and stay out of scope (#66).
+_CARD = re.compile(
+    r"(?<![\w.])(?:[2-6]\d{3}(?:[ -]?\d{4}){2}[ -]?\d{1,7}|3[47]\d{2}[ -]\d{6}[ -]\d{5})(?!\w|\.\d)"
+)
+_IBAN = re.compile(r"(?<![\w.])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?!\w)")
+_SSN_UNDASHED = re.compile(
+    r"(\b(?:SSN|social security(?: number)?)\b[^0-9\n]{0,20}?)(?<![\w-])(\d{9})(?![\w-]|\.\d)",
+    re.IGNORECASE,
+)
+
+
+def _luhn_ok(digits: str) -> bool:
+    total = 0
+    for i, ch in enumerate(reversed(digits)):
+        n = int(ch)
+        if i % 2:
+            n *= 2
+            if n > 9:
+                n -= 9
+        total += n
+    return total % 10 == 0
+
+
+def _iban_ok(value: str) -> bool:
+    compact = value.replace(" ", "")
+    if not 15 <= len(compact) <= 34:
+        return False
+    rearranged = compact[4:] + compact[:4]
+    return int("".join(str(int(c, 36)) for c in rearranged)) % 97 == 1
+
+
+class _PiiNumbers:
+    """One placeholder per number (``redacted_card_1``), kept for the life of the anonymizer."""
+
+    def __init__(self) -> None:
+        self._seen: dict[tuple[str, str], str] = {}
+
+    def placeholder(self, kind: str, value: str) -> str:
+        key = (kind, re.sub(r"[ -]", "", value).upper())
+        if key not in self._seen:
+            self._seen[key] = f"redacted_{kind}_{sum(k == kind for k, _ in self._seen) + 1}"
+        return self._seen[key]
+
+
+# Numbering per anonymizer object (by identity, so an unhashable or ``__eq__``-happy anonymizer is
+# never confused with another one); an entry goes away with its anonymizer.
+_PII_NUMBERS: dict[int, tuple[weakref.ref[Any], _PiiNumbers]] = {}
+
+
+def _numbers_for(owner: Any) -> _PiiNumbers:
+    entry = _PII_NUMBERS.get(id(owner))
+    if entry is not None and entry[0]() is owner:
+        return entry[1]
+    numbers = _PiiNumbers()
+    try:
+        ref = weakref.ref(owner)
+        weakref.finalize(owner, _PII_NUMBERS.pop, id(owner), None)
+    except TypeError:  # not weak-referenceable: placeholders are kept per call instead
+        return numbers
+    _PII_NUMBERS[id(owner)] = (ref, numbers)
+    return numbers
+
+
+class _ChatPiiGuard:
+    """Wraps an anonymizer so card numbers, IBANs and an undashed SSN after "SSN" are redacted too.
+
+    The rules run on teich's output, so teich's own rules (a secret that contains digits, a token)
+    see the original text first and these rules never break them. A card number needs 13 to 19
+    digits (spaces or dashes allowed between groups), a leading digit 2 to 6 and a valid Luhn check,
+    so most other long numbers are kept; an IBAN needs a valid mod-97 check. The same number gets
+    the same placeholder across the session and, with a shared anonymizer, across sessions.
+    """
+
+    def __init__(self, inner: Anonymizer, owner: Any) -> None:
+        self._inner = inner
+        self._numbers = _numbers_for(owner)
+
+    def _card(self, m: re.Match[str]) -> str:
+        digits = re.sub(r"[ -]", "", m[0])
+        if not (13 <= len(digits) <= 19) or not _luhn_ok(digits):
+            return m[0]
+        return self._numbers.placeholder("card", m[0])
+
+    def _iban(self, m: re.Match[str]) -> str:
+        return self._numbers.placeholder("iban", m[0]) if _iban_ok(m[0]) else m[0]
+
+    def _ssn(self, m: re.Match[str]) -> str:
+        return m[1] + self._numbers.placeholder("ssn", m[2])
+
+    def _post(self, text: str) -> str:
+        if len(text) < 9:
+            return text
+        text = _IBAN.sub(self._iban, text)
+        text = _CARD.sub(self._card, text)
+        return _SSN_UNDASHED.sub(self._ssn, text)
+
+    def _walk(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self._post(value)
+        if isinstance(value, list):
+            return [self._walk(v) for v in value]
+        if isinstance(value, dict):
+            walked = {
+                (self._post(k) if isinstance(k, str) else k): self._walk(v)
+                for k, v in value.items()
+            }
+            if len(walked) != len(value):  # two keys became one: never drop a value silently
+                raise ValueError("metadata keys collide after number redaction")
+            return walked
+        return value
+
+    def anonymize_text(self, text: str) -> str:
+        return self._post(self._inner.anonymize_text(text))
+
+    def anonymize_value(self, value: Any) -> Any:
+        return self._walk(self._inner.anonymize_value(value))
+
+
 class _DuplicateKeyError(ValueError):
     pass
 
@@ -370,7 +494,9 @@ def redact_session(session: Session, anonymizer: Anonymizer | None = None) -> Se
 
     Text goes through :class:`_EmailPeriodGuard` first, so an email followed directly by a period,
     or next to a literal ``\\n``, ``\\r`` or ``\\t`` escape (which teich 0.3.8 misses), is replaced
-    with the bare address's placeholder.
+    with the bare address's placeholder. teich's output then goes through :class:`_ChatPiiGuard`,
+    which replaces card numbers, IBANs and an undashed SSN-style number after "SSN" with
+    ``redacted_card_N``, ``redacted_iban_N`` and ``redacted_ssn_N`` (one per number).
 
     With ``anonymizer=None`` a fresh teich ``TraceAnonymizer`` is built per call, so placeholders
     are consistent within the session. Sharing one injected anonymizer across sessions links
@@ -387,9 +513,8 @@ def redact_session(session: Session, anonymizer: Anonymizer | None = None) -> Se
 
     Raises :class:`RedactionUnavailableError` if teich is needed but not installed.
     """
-    anon = _BareUsernameGuard(
-        _EmailPeriodGuard(anonymizer if anonymizer is not None else _default_anonymizer())
-    )
+    base = anonymizer if anonymizer is not None else _default_anonymizer()
+    anon = _BareUsernameGuard(_ChatPiiGuard(_EmailPeriodGuard(base), base))
     anon.learn(_session_strings(session))
     out = copy.deepcopy(session)
 
