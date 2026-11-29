@@ -78,9 +78,21 @@ def load_sessions(input_path: Path, source: str | None = None) -> list[Session]:
 
     Raises :class:`CliError` if the path is missing, a directory is ambiguous (holds both) or
     holds neither, or ``source`` forces a layout the path lacks; reader parse errors
-    (:class:`ClaudeCodeParseError`, :class:`ClaudeAiParseError`) propagate. Prints nothing and
-    does no redaction.
+    (:class:`ClaudeCodeParseError`, :class:`ClaudeAiParseError`) propagate. A truncated last line
+    in a Claude Code session file is skipped; the reader's warning is printed to stderr in the
+    CLI's warning format. Does no redaction.
     """
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            sessions = _load_sessions(input_path, source)
+        finally:
+            for w in caught:
+                print(f"pensieve-traces: warning: {w.message}", file=sys.stderr)
+    return sessions
+
+
+def _load_sessions(input_path: Path, source: str | None = None) -> list[Session]:
     if source not in (None, *SOURCES):
         raise CliError(f"unknown source {source!r}; expected one of {', '.join(SOURCES)}")
     if input_path.is_dir():

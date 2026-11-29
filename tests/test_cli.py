@@ -141,10 +141,32 @@ def test_missing_path_and_empty_dir(tmp_path: Path, capsys: pytest.CaptureFixtur
 
 def test_parse_error_is_one_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     bad = tmp_path / "bad.jsonl"
-    bad.write_text("{not json\n")
+    bad.write_text('{not json\n{"type": "x"}\n')
     assert run(str(bad), "--to", "sts", "--out", str(tmp_path / "o")) == 1
     err = capsys.readouterr().err
     assert err.startswith("pensieve-traces: error:") and "Traceback" not in err
+
+
+def test_truncated_last_line_warns_and_converts_the_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], fake_teich: None
+) -> None:
+    src = tmp_path / "in"
+    src.mkdir()
+    rec = {"type": "user", "parentUuid": None, "message": {"content": "hi"}}
+    for sid in ("s1", "s2"):
+        line = json.dumps({**rec, "uuid": f"{sid}-u", "sessionId": sid})
+        tail = (
+            '\n{"type": "user", "uuid": "x", "message": {"content": "secret-tail'
+            if sid == "s2"
+            else ""
+        )
+        (src / f"{sid}.jsonl").write_text(line + tail + "\n")
+    out = tmp_path / "out"
+    assert run(str(src), "--to", "sts", "--out", str(out)) == 0
+    assert sorted(p.name for p in out.glob("*.jsonl")) == ["s1.jsonl", "s2.jsonl"]
+    err = capsys.readouterr().err
+    assert err.count("pensieve-traces: warning:") == 1
+    assert "s2.jsonl:2:" in err and "secret-tail" not in err
 
 
 def test_unknown_target_rejected(tmp_path: Path) -> None:
