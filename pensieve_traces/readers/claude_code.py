@@ -13,6 +13,14 @@ Id and parent contract
     gets the record's ``uuid``; earlier ones get ``uuid#0``, ``uuid#1``, ... Each message is
     parented to the previous one and the first to the record's ``parentUuid``. A record
     that yields no blocks yields no message. Repeated record uuids are skipped (debug log).
+    When the record's ``parentUuid`` names a record that yields no message (a dropped type
+    such as ``attachment`` or ``progress``, or a record with no blocks), the first message is
+    re-parented to the nearest ancestor that did yield a message in the session, following the
+    ``parentUuid`` links through any number of message-less records (also across the files of
+    one session). With no such ancestor (the chain ends, names an unknown uuid, or loops) the
+    ``parent_id`` is ``None``. Only the ``uuid`` and ``parentUuid`` of dropped records are read,
+    for this purpose; nothing else from them is kept. Later parts of a multi-part record keep
+    their ``uuid#i`` chain.
 
 Usage contract
     Assistant records sharing a ``requestId`` stay separate messages. For each ``requestId``,
@@ -91,6 +99,8 @@ class _ParsedFile:
     messages: list[Message] = field(default_factory=list)
     record_uuids: list[str] = field(default_factory=list)  # parallel to messages
     kept_uuids: set[str] = field(default_factory=set)  # every kept record uuid
+    # uuid -> parentUuid of records that yield no message (dropped types and empty records).
+    links: dict[str, str | None] = field(default_factory=dict)
     # Assistant records with a requestId, in file order: (uuid, timestamp, request_id, usage).
     usage_records: list[_UsageRecord] = field(default_factory=list)
 
@@ -109,6 +119,7 @@ class _FileParser:
         self._seen_ids: set[str] = set()
         self._pending: list[tuple[Message, Usage | None]] = []
         self._record_uuids: list[str] = []
+        self._links: dict[str, str | None] = {}
         self._usage_records: list[_UsageRecord] = []
 
     def fail(self, reason: str) -> ClaudeCodeParseError:
@@ -128,6 +139,7 @@ class _FileParser:
                 msg.usage = usage  # no requestId: keeps its own record's usage
         self.parsed.usage_records = self._usage_records
         self.parsed.kept_uuids = self._seen_uuids
+        self.parsed.links = self._links
         if self._session_id is not None:
             self.parsed.session_id = self._session_id
         self.parsed.messages = [m for m, _ in self._pending]
@@ -155,6 +167,7 @@ class _FileParser:
             return
         if not isinstance(rtype, str) or rtype not in _KEPT_TYPES:
             logger.debug("%s:%d: skipping record of type %r", self.path, self.line, rtype)
+            self._link(rec)
             return
         self._kept(rec, rtype)
 
@@ -200,6 +213,7 @@ class _FileParser:
             self._usage_records.append(_UsageRecord(uuid, timestamp, request_id, usage))
             usage = None
         if not parts:
+            self._link(rec)
             return
 
         common: dict[str, Any] = {
@@ -219,6 +233,12 @@ class _FileParser:
             self._pending.append((msg, usage if msg.role is Role.ASSISTANT else None))
             self._record_uuids.append(uuid)
             prev = mid
+
+    def _link(self, rec: dict[str, Any]) -> None:
+        """Remember uuid -> parentUuid of a message-less record (and nothing else about it)."""
+        uuid, parent = rec.get("uuid"), rec.get("parentUuid")
+        if _nonempty_str(uuid) and (parent is None or isinstance(parent, str)):
+            self._links.setdefault(uuid, parent)
 
     # -- field helpers ---------------------------------------------------
 
@@ -369,13 +389,34 @@ def _attach_usage(messages: list[Message], records: list[_UsageRecord]) -> None:
             logger.debug("dropping usage of requestId %r: no messages in group", request_id)
 
 
+def _resolve_parents(messages: list[Message], links: dict[str, str | None]) -> None:
+    """Point each dangling ``parent_id`` at the nearest ancestor that is a message, else None."""
+    ids = {m.id for m in messages}
+    for msg in messages:
+        cur = msg.parent_id
+        if cur is None or cur in ids:
+            continue
+        visited: set[str] = set()
+        while cur is not None and cur not in ids:
+            if cur in visited or cur not in links:
+                logger.debug("message %r: no kept ancestor behind parent %r", msg.id, cur)
+                cur = None
+                break
+            visited.add(cur)
+            cur = links[cur]
+        msg.parent_id = cur
+
+
 def _build_session(session_id: str, files: list[_ParsedFile]) -> Session:
     """Merge the parsed files of one session (``files`` is in sorted filename order)."""
     main = next((f for f in files if f.path.stem == session_id), files[0])
     messages: list[Message] = []
     records: list[_UsageRecord] = []
     seen: set[str] = set()
+    links: dict[str, str | None] = {}
     for parsed in files:
+        for uuid, parent in parsed.links.items():
+            links.setdefault(uuid, parent)
         records.extend(r for r in parsed.usage_records if r.uuid not in seen)
         for msg, uuid in zip(parsed.messages, parsed.record_uuids, strict=True):
             if uuid in seen:
@@ -389,6 +430,7 @@ def _build_session(session_id: str, files: list[_ParsedFile]) -> Session:
         # Stable: file order breaks ties; untimestamped messages go last.
         messages.sort(key=lambda m: (m.timestamp is None, m.timestamp))
         records.sort(key=lambda r: (r.timestamp is None, r.timestamp))
+    _resolve_parents(messages, links)
     _attach_usage(messages, records)
     stamps = [m.timestamp for m in messages if m.timestamp is not None]
     cwd = main.cwd
