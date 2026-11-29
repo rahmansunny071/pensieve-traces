@@ -18,6 +18,7 @@ from typing import Any
 CACHE_FORMAT_VERSION = 1
 _CACHE_NAME = re.compile(r"^[0-9a-f]{64}\.json$")
 _THINK = re.compile(r"\A\s*<think>.*?</think>", re.DOTALL)
+_MAX_SCAN_FAILURES = 500
 _FENCE = re.compile(r"\A\s*```[A-Za-z0-9_-]*\s*\n(.*?)\n?\s*```\s*\Z", re.DOTALL)
 
 
@@ -43,21 +44,29 @@ def _last_list_in(text: str) -> list[Any] | None:
     Tries ``json.JSONDecoder().raw_decode`` at each ``[`` or ``{``. A value that decodes is skipped
     as a whole, so a list nested in a larger value is never taken on its own. Later values win,
     because models sometimes repeat the prompt's example before their answer.
+
+    Every caller expects a list of objects, so only an empty list or a list whose items are all
+    objects counts. That rejects prose such as ``see [1]`` and fragments of a reply that was cut
+    off (``[{"indices": [0]}, {"indices": [5]}, {"ind`` must not parse to ``[5]``). After
+    ``_MAX_SCAN_FAILURES`` positions that do not decode, the scan gives up (each failed decode is
+    costly on long text).
     """
     decoder = json.JSONDecoder()
     found: list[Any] | None = None
+    failures = 0
     i = 0
-    while i < len(text):
+    while i < len(text) and failures < _MAX_SCAN_FAILURES:
         if text[i] not in "[{":
             i += 1
             continue
         try:
             value, end = decoder.raw_decode(text, i)
         except ValueError:
+            failures += 1
             i += 1
             continue
         candidate = _as_list(value)
-        if candidate is not None:
+        if candidate is not None and all(isinstance(x, dict) for x in candidate):
             found = candidate
         i = end
     return found

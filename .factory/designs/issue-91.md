@@ -9,7 +9,7 @@ Keep today's path: strip think, strip one whole-reply fence, `json.loads`, then 
 ## Test plan
 Inline-string unit tests for pure JSON, prose before/after, fenced block in prose, last-wins, nesting, multi-key objects, and error types.
 ## Risks
-A prose citation such as `[1]` after the answer would win ("last list"); accepted per the issue.
+In the scan only an empty list or a list of objects counts (review blocker: a reply cut off at max_tokens, e.g. `[{"indices": [0]}, {"indices": [5]}, {"ind`, must not parse to `[5]`; it also rejects prose like `see [1]`). The scan stops after 500 undecodable positions, because failed decodes are slow on long prose. A truncated `<think>` block is not stripped, so a list inside it can be taken (not realistic, accepted).
 ## Open questions
 None
 ## Size estimate

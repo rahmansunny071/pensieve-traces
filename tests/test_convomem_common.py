@@ -73,6 +73,33 @@ def test_braces_and_brackets_in_prose_do_not_confuse_it() -> None:
 
 
 @pytest.mark.parametrize(
+    "raw",
+    [
+        '[{"indices": [0, 3]}, {"indices": [5]}, {"indi',  # cut off at max_tokens
+        '[{"indices": [0, 3]}, {"indices": [5]},]',  # trailing comma
+        "see [1] for details",
+        'Items: ["a", "b"] done',
+    ],
+)
+def test_fragments_and_non_object_lists_are_not_taken_from_prose(raw: str) -> None:
+    with pytest.raises(ValueError):
+        parse_reply(raw)
+
+
+def test_an_empty_list_in_prose_is_accepted() -> None:
+    assert parse_reply("Nothing found: []") == []
+
+
+def test_long_prose_full_of_brackets_stays_fast() -> None:
+    import time
+
+    start = time.monotonic()
+    with pytest.raises(ValueError):
+        parse_reply("[a] " * 80000)
+    assert time.monotonic() - start < 2
+
+
+@pytest.mark.parametrize(
     "raw,exc",
     [
         ("", ValueError),

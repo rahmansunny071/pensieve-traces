@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- ConvoMem builder: `parse_reply` accepts a model reply that wraps its JSON in prose ("Here is what I found: [...] Let me know..."), taking the last JSON list or single-list object in it, also from a fenced block; pure-JSON replies and the error types for unusable replies are unchanged, so the "unparseable replies" count keeps its meaning (#91).
+- ConvoMem builder: `parse_reply` accepts a model reply that wraps its JSON in prose ("Here is what I found: [...] Let me know..."), taking the last JSON list of objects (or single-list object) in it, also from a fenced block, never a fragment of a cut-off reply; pure-JSON replies and the error types for unusable replies are unchanged, so the "unparseable replies" count keeps its meaning (#91).
 - Licensed under MIT (new `LICENSE`); the ConvoMem prompt files adapted from Salesforce ConvoMem stay under Apache-2.0 with their headers. `NOTICE` states the split, `pyproject.toml` declares `license = "MIT AND Apache-2.0"` and ships `LICENSE`, `NOTICE` and the Apache-2.0 text as license files, and the README and docs home page have a License section.
 - Factory skills synced to amplifactory v0.17.0: the `factory` skill runs in GitHub Copilot as well as Claude Code (new "Models" section in `CLAUDE.md`), merge gates watch the PR head commit's run and retarget stacked PRs first, an opt-in Copilot merge hook (`merge_hook.py`), and the new opt-in `factory-ci` skill for a local CI runner pool.
 
