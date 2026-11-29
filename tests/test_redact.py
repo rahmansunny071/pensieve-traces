@@ -799,7 +799,7 @@ IBAN = "GB82WEST12345698765432"  # a published test IBAN: valid mod 97, fictiona
 def test_checksummed_numbers_are_replaced(text, kind):
     out = redact_session(_session_with(text), FakeTeich()).messages[0].text
     assert re.search(rf"redacted_{kind}_1", out)
-    assert not re.search(r"\d{9}|GB82", out)
+    assert not re.search(r"\d{4}|GB82", out)
 
 
 @pytest.mark.parametrize(
@@ -842,19 +842,29 @@ def test_same_number_same_placeholder_across_fields_formats_and_sessions():
     assert again.messages[0].text == "x redacted_card_2 y redacted_card_1"
 
 
-def test_numbers_do_not_leak_into_the_wrapped_anonymizer_or_input():
-    seen: list[str] = []
-
-    class Spy(FakeTeich):
-        def anonymize_text(self, text: str) -> str:
-            seen.append(text)
-            return super().anonymize_text(text)
-
+def test_number_redaction_does_not_mutate_the_input():
     s = _session_with(f"card {CARD}")
     before = s.to_dict()
-    redact_session(s, Spy())
+    redact_session(s, FakeTeich())
     assert s.to_dict() == before
-    assert all("4111" not in t for t in seen)
+
+
+def test_metadata_keys_that_collide_after_number_redaction_raise():
+    s = _session_with("x")
+    s.metadata = {CARD: "a", CARD.replace(" ", ""): "b"}
+    with pytest.raises(ValueError, match="collide"):
+        redact_session(s, FakeTeich())
+
+
+def test_numbering_is_per_anonymizer_even_when_it_is_unhashable():
+    class Unhashable(FakeTeich):
+        __hash__ = None  # type: ignore[assignment]
+
+    anon, other = Unhashable(), Unhashable()
+    first = redact_session(_session_with(f"a {CARD}"), anon).messages[0].text
+    second = redact_session(_session_with("b 4012 8888 8888 1881"), anon).messages[0].text
+    third = redact_session(_session_with("c 4012 8888 8888 1881"), other).messages[0].text
+    assert (first, second, third) == ("a redacted_card_1", "b redacted_card_2", "c redacted_card_1")
 
 
 def test_real_teich_replaces_cards_ibans_and_undashed_ssn():
@@ -864,3 +874,19 @@ def test_real_teich_replaces_cards_ibans_and_undashed_ssn():
     assert "4111" not in out and "GB82" not in out and "987654320" not in out
     assert "987-65-4320" not in out
     assert "redacted_card_1" in out and "redacted_iban_1" in out and "redacted_ssn_1" in out
+
+
+def test_real_teich_secrets_containing_a_valid_number_are_still_redacted_by_teich():
+    pytest.importorskip("teich.anonymize")
+    from teich.anonymize import TraceAnonymizer
+
+    for text in (
+        "token " + "xox" + "b-2008063608377-3835337406812-AbCdEfGhIjKlMnOpQrStUvWx",
+        "password=4111111111111111-hunter2Secret",
+        "DB_PASSWORD: 4111111111111111.hunter2Secret",
+        "secret=DE89370400440532013000-xyz",
+    ):
+        guarded = redact_session(_session_with(text), TraceAnonymizer()).messages[0].text
+        assert guarded == TraceAnonymizer().anonymize_text(text), text
+        for tail in ("hunter2Secret", "AbCdEfGhIjKlMnOpQrStUvWx", "-xyz"):
+            assert tail not in guarded
