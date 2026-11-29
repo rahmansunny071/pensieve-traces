@@ -181,7 +181,7 @@ def test_bad_window_does_not_abort() -> None:
         ('{"a":[],"b":[]}', False),
         ('{"facts":"no"}', False),
         ('"just text"', False),
-        ("Sure! Here you go: []", False),
+        ("Sure! Here you go, nothing found.", False),
         ("", False),
     ],
 )
