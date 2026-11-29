@@ -10,7 +10,7 @@ Modified by pensieve-traces: rewritten to group facts found in existing conversa
 =====PROMPT=====
 You are helping build a memory benchmark about one real person, "the user". Below are numbered
 facts that were found in existing conversations between the user and an AI assistant. Each fact
-shows its statement and the message it comes from. Do not invent anything.
+shows who said it (User or Assistant) and its statement. Do not invent anything.
 
 Select statements, recommendations or decisions of the assistant that one question can ask the user to recall. A group of one is a plain recall question. A group of several is a question that needs all of them combined or synthesized. Every statement in a group must be needed.
 
