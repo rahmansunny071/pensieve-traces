@@ -391,6 +391,27 @@ def test_cross_file_repeated_record_skips_all_derived_messages(tmp_path):
     assert [(m.id, m.text) for m in s.messages] == [("u1", "hi")]
 
 
+def test_cross_file_message_id_collision_raises(tmp_path):
+    blocks = [{"type": "tool_result", "tool_use_id": "c"}] * 2  # record "x" -> x#0 and x
+    write_lines(
+        tmp_path,
+        json.dumps(user_rec("x", sessionId="S", message={"content": blocks})),
+        name="a.jsonl",
+    )
+    write_lines(
+        tmp_path,
+        json.dumps(user_rec("y", sessionId="S")),
+        json.dumps(user_rec("x#0", sessionId="S")),
+        name="b.jsonl",
+    )
+    with pytest.raises(ClaudeCodeParseError) as ei:
+        read_project(tmp_path)
+    err = ei.value
+    assert (Path(err.path).name, err.line) == ("b.jsonl", 2)
+    assert "'x#0'" in err.reason and "a.jsonl" in err.reason and "line 1" in err.reason
+    assert "a.jsonl" in str(err) and "b.jsonl" in str(err)
+
+
 def test_usage_not_double_counted_across_merged_files(tmp_path):
     def rec(uuid, out, ts):
         r = asst_rec(uuid, usage={"output_tokens": out}, requestId="r", sessionId="S", timestamp=ts)

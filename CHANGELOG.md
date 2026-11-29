@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Claude Code reader: a message-id collision between files of one session (crafted input such as a record uuid `x#0` next to a multi-part record `x`) raises `ClaudeCodeParseError` naming both files and lines, instead of a bare `ValueError` from `Session` (#18).
 - Redaction: tool-call arguments nested deeper than the recursion limit are redacted as plain text instead of raising `RecursionError` (#26).
 - `check-convomem` also checks each conversation's `messages` and each message's `speaker` and `text` (evidence and filler files), mirrors convomem-arena's `evidence_speaker_mismatch`, rejects `01_evidence` folders, and reports deeply nested JSON as a problem instead of a traceback; the main-path test asserts real `build convomem` output passes (#71).
 - `convert --to sts` is all or nothing: a failure leaves no new files (only this run's temporary files are removed, existing files are never touched), and session ids that differ only in case are refused; the writer-level redaction test uses an anonymizer that changes values, and the entry-point test reads the installed metadata. `is_error` stays dropped (STS has no field for it) (#36).

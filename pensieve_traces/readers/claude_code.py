@@ -42,7 +42,11 @@ Usage contract
 Errors
     :class:`ClaudeCodeParseError` (a ``ValueError`` with ``path`` and ``line``) is raised for
     bad JSON, non-object lines, and kept records with the wrong structure, including bad or
-    timezone-naive timestamps and malformed ``usage``.
+    timezone-naive timestamps and malformed ``usage``. A message id that two different
+    records of one session produce (in one file, or across the files merged by
+    :func:`read_project`; only crafted input does this, e.g. a record whose uuid is literally
+    ``x#0`` next to a multi-part record ``x``) also raises it, naming the later record's file
+    and line in ``path``/``line`` and the earlier file and line in the reason.
 
     The one exception is the last non-empty line of a file: if it is not valid JSON (a
     session still being written, or a file cut short by a crash or a copy; also a cut inside a
@@ -105,6 +109,7 @@ class _ParsedFile:
     title: str | None = None
     messages: list[Message] = field(default_factory=list)
     record_uuids: list[str] = field(default_factory=list)  # parallel to messages
+    record_lines: list[int] = field(default_factory=list)  # parallel to messages
     kept_uuids: set[str] = field(default_factory=set)  # every kept record uuid
     # uuid -> parentUuid of records that yield no message (dropped types and empty records).
     links: dict[str, str | None] = field(default_factory=dict)
@@ -130,6 +135,7 @@ class _FileParser:
         self._seen_ids: set[str] = set()
         self._pending: list[tuple[Message, Usage | None]] = []
         self._record_uuids: list[str] = []
+        self._record_lines: list[int] = []
         self._links: dict[str, str | None] = {}
         self._usage_records: list[_UsageRecord] = []
 
@@ -176,6 +182,7 @@ class _FileParser:
             self.parsed.session_id = self._session_id
         self.parsed.messages = [m for m, _ in self._pending]
         self.parsed.record_uuids = self._record_uuids
+        self.parsed.record_lines = self._record_lines
         return self.parsed
 
     # -- records ---------------------------------------------------------
@@ -264,6 +271,7 @@ class _FileParser:
             msg = Message(id=mid, parent_id=prev, **common, **kwargs)
             self._pending.append((msg, usage if msg.role is Role.ASSISTANT else None))
             self._record_uuids.append(uuid)
+            self._record_lines.append(self.line)
             prev = mid
 
     def _link(self, rec: dict[str, Any]) -> None:
@@ -445,17 +453,29 @@ def _build_session(session_id: str, files: list[_ParsedFile]) -> Session:
     messages: list[Message] = []
     records: list[_UsageRecord] = []
     seen: set[str] = set()
+    origin: dict[str, tuple[Path, int]] = {}  # message id -> (file, line) of its record
     links: dict[str, str | None] = {}
     for parsed in files:
         for uuid, parent in parsed.links.items():
             links.setdefault(uuid, parent)
         records.extend(r for r in parsed.usage_records if r.uuid not in seen)
-        for msg, uuid in zip(parsed.messages, parsed.record_uuids, strict=True):
+        for msg, uuid, line in zip(
+            parsed.messages, parsed.record_uuids, parsed.record_lines, strict=True
+        ):
             if uuid in seen:
                 logger.debug(
                     "%s: skipping message %r of repeated uuid %r", parsed.path, msg.id, uuid
                 )
                 continue
+            if msg.id in origin:
+                other_path, other_line = origin[msg.id]
+                raise ClaudeCodeParseError(
+                    parsed.path,
+                    line,
+                    f"message id {msg.id!r} collides with a message from a different record in "
+                    f"{other_path} (line {other_line})",
+                )
+            origin[msg.id] = (parsed.path, line)
             messages.append(msg)
         seen |= parsed.kept_uuids
     if len(files) > 1:
