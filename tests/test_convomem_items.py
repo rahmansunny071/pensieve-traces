@@ -601,6 +601,89 @@ def test_evidence_must_be_said_by_the_speaker_the_category_expects(category, kin
     assert len(of(items, category)) == 1 and st.dropped_wrong_speaker == 0
 
 
+@pytest.mark.parametrize(
+    "category,grading,count,judge,verify",
+    [
+        ("user_facts", "exact", 1, "judge_user_facts_single.txt", "verify_answer.txt"),
+        ("user_facts", "exact", 2, "judge_user_facts_multi.txt", "verify_answer.txt"),
+        ("abstention", "exact", 1, "judge_abstention.txt", "verify_answer.txt"),
+        ("changing_facts", "exact", 2, "judge_default.txt", "verify_answer.txt"),
+        ("assistant_facts", "exact", 1, "judge_default.txt", "verify_answer.txt"),
+        ("preferences", "rubric", 1, "judge_rubric.txt", "verify_respond.txt"),
+        ("implicit_connections", "rubric", 2, "judge_rubric.txt", "verify_respond.txt"),
+        # an explicit grading wins over the category, the way convomem-arena reads it
+        ("user_facts", "rubric", 1, "judge_rubric.txt", "verify_respond.txt"),
+        ("abstention", "rubric", 1, "judge_rubric.txt", "verify_respond.txt"),
+        ("preferences", "exact", 1, "judge_default.txt", "verify_answer.txt"),
+    ],
+)
+def test_judge_and_verify_prompts_follow_the_grading(category, grading, count, judge, verify):
+    from pensieve_traces.builders.convomem.items import (
+        EvidenceItem,
+        EvidenceMessage,
+        _judge_file,
+        _verify_file,
+        default_grading,
+    )
+
+    ev = [EvidenceMessage("c", f"c-m{i}", "User", "t") for i in range(count)]
+    explicit = EvidenceItem(category, count, "q", "a", ev, ["c"], grading=grading)
+    assert (_judge_file(explicit), _verify_file(explicit)) == (judge, verify)
+    default = EvidenceItem(category, count, "q", "a", ev, ["c"])
+    assert default.grading == default_grading(category)
+    if grading == default.grading:  # the default case is the one every build uses
+        assert (_judge_file(default), _verify_file(default)) == (judge, verify)
+
+
+def test_build_items_sets_the_default_grading_per_category() -> None:
+    a, b, f = world()
+    client = all_categories_router(groups={c: [{"indices": [0]}] for c in GROUPS})
+    items, _ = run(six_candidates(a, b), [a, b, f], client)
+    got = {i.category: i.grading for i in items}
+    assert got == {
+        "user_facts": "exact",
+        "assistant_facts": "exact",
+        "changing_facts": "exact",
+        "abstention": "exact",
+        "preferences": "rubric",
+        "implicit_connections": "rubric",
+    }
+
+
+def test_build_items_can_build_a_subset_of_categories() -> None:
+    a, b, f = world()
+    client = all_categories_router(groups={c: [{"indices": [0]}] for c in GROUPS})
+    items, st = run(
+        six_candidates(a, b), [a, b, f], client, categories=["preferences", "user_facts"]
+    )
+    assert {i.category for i in items} == {"preferences", "user_facts"}
+    assert set(st.items_by_category) == set(CATEGORIES) and st.items == 2
+    assert not client.with_needle(TASKS["abstention"]) and not client.with_needle(
+        TASKS["changing_facts"]
+    )
+    assert not client.with_needle(GROUPS["abstention"])
+
+
+def test_a_subset_dedupes_questions_only_among_the_chosen_categories() -> None:
+    a, b, f = world()
+    same_q = qa("What do I like?", "Window seats")
+    router = {TASKS["user_facts"]: same_q, TASKS["preferences"]: same_q}
+    cands = [cand(a, "user_fact", [0]), cand(a, "preference", [2])]
+    full = all_categories_router(groups={c: [{"indices": [0]}] for c in GROUPS}, **router)
+    items, st = run(cands, [a, b, f], full, verify=False)
+    assert [i.category for i in items].count("preferences") == 0 and st.dropped_duplicate_question
+    only = all_categories_router(groups={c: [{"indices": [0]}] for c in GROUPS}, **router)
+    items, _ = run(cands, [a, b, f], only, verify=False, categories={"preferences"})
+    assert [i.category for i in items] == ["preferences"]
+
+
+@pytest.mark.parametrize("bad", [["nonsense"], ["user_facts", "nonsense"], "user_facts"])
+def test_unknown_categories_are_refused_before_any_model_call(bad) -> None:
+    a, b, f = world()
+    with pytest.raises(ValueError):
+        build_items([], [a, b, f], NoCalls(), categories=bad)
+
+
 def test_abstention_passes_when_the_model_abstains() -> None:
     a, b, f = world()
     client = all_categories_router(

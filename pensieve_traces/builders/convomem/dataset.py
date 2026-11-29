@@ -2,11 +2,15 @@
 
 Layout (https://huggingface.co/datasets/Salesforce/ConvoMem, as read by convomem-arena):
 
-- ``core_benchmark/evidence_questions/<category folder>/<N>_evidence/me.json`` =
-  ``{"evidence_items": [{question, answer, message_evidences: [{speaker, text}],
+- ``core_benchmark/evidence_questions/<category folder>/<N>_evidence/<persona>.json`` =
+  ``{"evidence_items": [{question, answer, grading, message_evidences: [{speaker, text}],
   conversations: [{id, containsEvidence: true, messages}]}]}``; folders without items are not
-  created.
-- ``core_benchmark/filler_conversations/me.json``: the filler-file layout of
+  created. ``grading`` is ``"rubric"`` (the answer is a rubric) or ``"exact"`` (a gold answer): an
+  extra key that readers which don't know it ignore (convomem-arena reads it once
+  convomem-arena#33 lands, and until then derives grading from the category). ``<persona>`` is
+  ``me`` unless ``write_dataset`` is given a ``persona``: one dataset can hold several people,
+  one evidence file and one filler file each.
+- ``core_benchmark/filler_conversations/<persona>.json``: the filler-file layout of
   ``writers/convomem.py``. It holds only conversations that are evidence for no item: convomem-arena's
   ``mix()`` leaves an item's own evidence out of its filler, but its data check does not, so a
   filler file holding evidence conversations would make most fact and abstention items flag
@@ -21,12 +25,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
-from pensieve_traces.builders.convomem.items import CATEGORIES, EvidenceItem
+from pensieve_traces.builders.convomem.items import CATEGORIES, GRADINGS, EvidenceItem
 
 __all__ = [
+    "DEFAULT_PERSONA",
     "EVIDENCE_ROOT",
     "FILLER_ROOT",
     "MANIFEST_FILE",
@@ -39,7 +45,9 @@ __all__ = [
 
 EVIDENCE_ROOT = "core_benchmark/evidence_questions"
 FILLER_ROOT = "core_benchmark/filler_conversations"
-PERSONA_FILE = "me.json"
+DEFAULT_PERSONA = "me"
+PERSONA_FILE = f"{DEFAULT_PERSONA}.json"
+_PERSONA = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 MANIFEST_FILE = "build_manifest.json"
 MANIFEST_FORMAT_VERSION = 1
 
@@ -67,12 +75,25 @@ def write_dataset(
     root: Path,
     items: list[EvidenceItem],
     conversations: list[dict[str, Any]],
-    manifest: dict[str, Any],
+    manifest: dict[str, Any] | None,
     *,
+    persona: str = DEFAULT_PERSONA,
     topics_by_conversation: dict[str, list[str]] | None = None,
     topic_order: list[str] | None = None,
 ) -> None:
-    """Write the layout into the existing directory ``root``. Never overwrites a file."""
+    """Write the layout into the existing directory ``root``. Never overwrites a file.
+
+    ``persona`` names the evidence and filler files (``<persona>.json``): letters, digits, ``_``
+    and ``-``, at most 64 characters, starting with a letter or digit; it is checked, with every
+    item's ``grading``, before anything is written. To put several people in one dataset, call
+    this once per persona on the same ``root`` and pass ``manifest`` once (``None`` writes none).
+    """
+    if not _PERSONA.fullmatch(persona):
+        raise ValueError(f"invalid persona name: {persona!r}")
+    for item in items:
+        if item.grading not in GRADINGS:
+            raise ValueError(f"grading must be one of {GRADINGS}, got {item.grading!r}")
+    persona_file = f"{persona}.json"
     by_id = {c["id"]: c for c in conversations}
     order = {name: i for i, name in enumerate(topic_order or [])}
 
@@ -91,6 +112,7 @@ def write_dataset(
         entry: dict[str, Any] = {
             "question": item.question,
             "answer": item.answer,
+            "grading": item.grading,
             "message_evidences": [{"speaker": e.speaker, "text": e.text} for e in item.evidence],
             "conversations": [conv(cid, evidence=True) for cid in item.conversation_ids],
         }
@@ -102,14 +124,15 @@ def write_dataset(
         grouped.setdefault((CATEGORIES[item.category][0], item.evidence_count), []).append(entry)
     for (folder, count), entries in grouped.items():
         _dump(
-            root / EVIDENCE_ROOT / folder / f"{count}_evidence" / PERSONA_FILE,
+            root / EVIDENCE_ROOT / folder / f"{count}_evidence" / persona_file,
             {"evidence_items": entries},
         )
 
     used = evidence_conversation_ids(items)
     filler = [conv(c["id"], evidence=False) for c in conversations if c["id"] not in used]
-    _dump(root / FILLER_ROOT / PERSONA_FILE, {"evidence_items": [{"conversations": filler}]})
-    _dump(root / MANIFEST_FILE, manifest)
+    _dump(root / FILLER_ROOT / persona_file, {"evidence_items": [{"conversations": filler}]})
+    if manifest is not None:
+        _dump(root / MANIFEST_FILE, manifest)
 
 
 def build_manifest(

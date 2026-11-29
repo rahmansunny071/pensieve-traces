@@ -56,7 +56,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from importlib import resources
 from typing import Any
@@ -85,11 +85,13 @@ from pensieve_traces.writers.convomem import sessions_to_conversations_with_ids
 
 __all__ = [
     "CATEGORIES",
+    "GRADINGS",
     "ITEM_PROMPT_FILES",
     "EvidenceItem",
     "EvidenceMessage",
     "Stats",
     "build_items",
+    "default_grading",
     "item_prompt_hashes",
 ]
 
@@ -116,6 +118,16 @@ _FACT_CATEGORIES = ("user_facts", "assistant_facts", "changing_facts")
 # convomem-arena's EXPECTED_SPEAKER: who must have said the evidence of these categories.
 _EXPECTED_SPEAKER = {"user_facts": "User", "assistant_facts": "Assistant"}
 _RUBRIC_CATEGORIES = ("preferences", "implicit_connections")
+GRADINGS = ("rubric", "exact")  # how an item is graded: against a rubric, or against a gold answer
+
+
+def default_grading(category: str) -> str:
+    """The grading a category has unless an item says otherwise."""
+    if category not in CATEGORIES:
+        raise ValueError(f"unknown category: {category!r}")
+    return "rubric" if category in _RUBRIC_CATEGORIES else "exact"
+
+
 FILLER_THRESHOLD = 0.8
 ITEM_PROMPT_FILES = (
     *(f"group_{c}.txt" for c in _POOLS),
@@ -157,6 +169,15 @@ class EvidenceItem:
     answer: str
     evidence: list[EvidenceMessage]
     conversation_ids: list[str]  # the evidence conversations, in evidence order
+    # "rubric" (the answer is a rubric) or "exact" (a gold answer); "" = the category's default.
+    # ``build_items`` always uses the default; another value is set by constructing the item.
+    grading: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.grading:
+            self.grading = default_grading(self.category)
+        elif self.grading not in GRADINGS:
+            raise ValueError(f"grading must be one of {GRADINGS}, got {self.grading!r}")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -466,6 +487,10 @@ def _in_filler(run: _Run, item: EvidenceItem) -> str | None:
 
 
 def _judge_file(item: EvidenceItem) -> str:
+    """The judge prompt: the rubric judge for a rubric-graded item, whatever its category (the order
+    convomem-arena reads ``grading`` in), else the category's own judge."""
+    if item.grading == "rubric":
+        return "judge_rubric.txt"
     if item.category == "user_facts":
         return (
             "judge_user_facts_single.txt"
@@ -474,13 +499,13 @@ def _judge_file(item: EvidenceItem) -> str:
         )
     if item.category == "abstention":
         return "judge_abstention.txt"
-    return "judge_rubric.txt" if item.category in _RUBRIC_CATEGORIES else "judge_default.txt"
+    return "judge_default.txt"
 
 
 def _verify_file(item: EvidenceItem) -> str:
     """Rubric-graded items are requests to the assistant, so the model replies to them; every other
-    category answers a question about the person."""
-    return "verify_respond.txt" if item.category in _RUBRIC_CATEGORIES else "verify_answer.txt"
+    item answers a question about the person."""
+    return "verify_respond.txt" if item.grading == "rubric" else "verify_answer.txt"
 
 
 def _verified(run: _Run, item: EvidenceItem) -> bool:
@@ -523,9 +548,15 @@ def build_items(
     verify: bool = True,
     cache_dir: str | os.PathLike[str] | None = None,
     group_chunk: int = 50,
+    categories: Iterable[str] | None = None,
     stats: Stats | None = None,
 ) -> tuple[list[EvidenceItem], Stats]:
-    """Build evidence items for all six categories from ``candidates``.
+    """Build evidence items for all six categories (or only ``categories``) from ``candidates``.
+
+    ``categories`` is any subset of :data:`CATEGORIES`' names; an unknown name raises
+    ``ValueError`` before any model call. Skipped categories cost no model call and keep a zero in
+    ``Stats.items_by_category``. A question is only deduplicated against the chosen categories, so
+    a subset can keep a question that the full build drops as a duplicate of a skipped category's.
 
     ``sessions`` must be the redacted sessions the candidates came from (see the module
     docstring). Returns the items, in category order, and the :class:`Stats` (pass ``stats`` to
@@ -534,6 +565,9 @@ def build_items(
     """
     if group_chunk < 1:
         raise ValueError("group_chunk must be >= 1")
+    wanted = set(CATEGORIES if categories is None else categories)
+    if wanted - set(CATEGORIES):
+        raise ValueError(f"unknown categories: {sorted(wanted - set(CATEGORIES))}")
     stats = stats if stats is not None else Stats()
     run = _Run(client, sessions, cache_dir, stats)
     items: list[EvidenceItem] = []
@@ -550,6 +584,8 @@ def build_items(
     }
     stats.dropped_replaced_fact += len(stale)
     for category, (_, counts) in CATEGORIES.items():
+        if category not in wanted:
+            continue
         if category == "changing_facts":
             groups = [g[-_MAX_CHANGING:] for g in merged]
         else:

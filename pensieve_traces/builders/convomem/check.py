@@ -5,7 +5,7 @@ their evidence counts; ``<N>_evidence`` folders without a leading zero) and the 
 ``parse_evidence_file`` and ``parse_filler_file`` read: ``evidence_items``, ``conversations``,
 each conversation's ``messages`` and each message's ``speaker`` and ``text``. It also mirrors
 convomem-arena's ``evidence_speaker_mismatch`` (an evidence's speaker must be a speaker of a
-message with its text). Its distinct-conversations rule is this repo's own, stricter than convomem-arena's
+message with its text) and ``grading``, the optional per-item key (``"rubric"`` or ``"exact"``). Its distinct-conversations rule is this repo's own, stricter than convomem-arena's
 ``check_structure`` (which compares the evidence count with the number of conversations marked
 ``containsEvidence``): here each evidence text must also be found in a different marked
 conversation. Content checks (answer grounding, duplicates, filler contamination by words) stay
@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from pensieve_traces.builders.convomem.dataset import EVIDENCE_ROOT, FILLER_ROOT
-from pensieve_traces.builders.convomem.items import CATEGORIES
+from pensieve_traces.builders.convomem.items import CATEGORIES, GRADINGS
 
 __all__ = ["Problem", "check_dataset", "summarize"]
 
@@ -153,6 +153,8 @@ def _check_item(
     for key in ("question", "answer"):
         if not isinstance(raw.get(key), str) or not raw[key].strip():
             bad(f"{key} missing or empty")
+    if "grading" in raw and raw["grading"] not in GRADINGS:
+        bad('grading is not "rubric" or "exact"')
     convs = _conversations(raw)
     if not convs:
         bad("conversations missing or empty")
