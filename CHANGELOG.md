@@ -3,8 +3,15 @@
 ## Unreleased
 
 - Redaction: tool-call arguments nested deeper than the recursion limit are redacted as plain text instead of raising `RecursionError` (#26).
+- `check-convomem` also checks each conversation's `messages` and each message's `speaker` and `text` (evidence and filler files), mirrors convomem-arena's `evidence_speaker_mismatch`, rejects `01_evidence` folders, and reports deeply nested JSON as a problem instead of a traceback; the main-path test asserts real `build convomem` output passes (#71).
+- `convert --to sts` is all or nothing: a failure leaves no new files (only this run's temporary files are removed, existing files are never touched), and session ids that differ only in case are refused; the writer-level redaction test uses an anonymizer that changes values, and the entry-point test reads the installed metadata. `is_error` stays dropped (STS has no field for it) (#36).
+- CI runs `mkdocs build --strict` on every pull request (new job "Docs build" in `ci.yml`), so a broken docs link fails before merge instead of at deploy; `CLAUDE.md`'s checks list gains the matching step (#83).
+- Claude Code reader: a last line that is not valid JSON (a session still being written, or a truncated file) is skipped with one warning naming the file and line instead of stopping `convert` and `build convomem` for the whole folder; invalid JSON on any earlier line still raises (#98).
+- `build convomem` no longer sends requests to a local model endpoint (`localhost`, `127.0.0.1`, `[::1]`) through `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`: `OpenAICompatibleClient` uses a proxy-free opener for local hosts, so the redacted text stays on the machine; remote endpoints keep following the proxy settings. `LOCAL_HOSTS` moved to `builders/llm.py` (#68).
 - Licensed under MIT (new `LICENSE`); the ConvoMem prompt files adapted from Salesforce ConvoMem stay under Apache-2.0 with their headers. `NOTICE` states the split, `pyproject.toml` declares `license = "MIT AND Apache-2.0"` and ships `LICENSE`, `NOTICE` and the Apache-2.0 text as license files, and the README and docs home page have a License section.
 - Factory skills synced to amplifactory v0.17.0: the `factory` skill runs in GitHub Copilot as well as Claude Code (new "Models" section in `CLAUDE.md`), merge gates watch the PR head commit's run and retarget stacked PRs first, an opt-in Copilot merge hook (`merge_hook.py`), and the new opt-in `factory-ci` skill for a local CI runner pool.
+- claude.ai reader robustness: conversations without `parent_message_uuid` chain in file order, a message without `content` falls back to its top-level `text`, a file covered by an image/document block gets no second placeholder, a `.zip` input says to unzip the export first; writer-flow test asserts the writers' output (#58).
+- Claude Code reader re-parents a message whose `parentUuid` names a record that yields no message (dropped `attachment`/`progress`, redacted-thinking-only assistant) to the nearest ancestor that is a message, or `None`; cycles end in `None` (#17).
 
 ## 0.1.0 (2026-11-25)
 

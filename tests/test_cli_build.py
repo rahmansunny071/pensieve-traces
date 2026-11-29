@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from pensieve_traces import cli
-from pensieve_traces.builders.convomem import dataset
+from pensieve_traces.builders.convomem import check_dataset, dataset
 from pensieve_traces.readers.claude_ai import HARNESS as CLAUDE_AI
 from pensieve_traces.readers.claude_code import HARNESS as CLAUDE_CODE
 
@@ -177,6 +177,7 @@ def test_full_run_layout_and_manifest(tmp_path, fake_teich, client, capsys) -> N
     ]
     items = json.loads(evidence.read_text())["evidence_items"]
     assert len(items) == 2
+    assert check_dataset(out) == []  # the real build output passes the structure check
     for it in items:
         # convomem-arena structure invariants
         evidence_convs = [c for c in it["conversations"] if c["containsEvidence"] is True]

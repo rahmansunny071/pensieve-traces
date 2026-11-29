@@ -6,7 +6,10 @@ import http.client
 import io
 import json
 import logging
+import threading
 import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
@@ -138,3 +141,53 @@ def test_incomplete_read_becomes_modelclienterror() -> None:
     op = Opener(exc=http.client.IncompleteRead(b"par", 10))
     with pytest.raises(ModelClientError):
         OpenAICompatibleClient("m", opener=op).chat(MSGS)
+
+
+# -- proxies --------------------------------------------------------------------------------
+
+
+def _serve(reply: bytes | None):
+    """A localhost HTTP server on a free port; returns (server, base_url, hits)."""
+    hits: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            hits.append(self.path)
+            body = reply or b"{}"
+            self.send_response(200 if reply else 502)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_port}", hits
+
+
+@pytest.mark.parametrize("var", ["HTTP_PROXY", "http_proxy", "ALL_PROXY"])
+def test_local_endpoint_bypasses_proxy_variables(monkeypatch, var) -> None:
+    model, model_url, model_hits = _serve(json.dumps(OK).encode())
+    proxy, proxy_url, proxy_hits = _serve(None)
+    try:
+        for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv(var, proxy_url)
+        assert OpenAICompatibleClient("m", f"{model_url}/v1", timeout=5).chat(MSGS) == "hello"
+    finally:
+        model.shutdown()
+        proxy.shutdown()
+    assert model_hits == ["/v1/chat/completions"]
+    assert proxy_hits == []
+
+
+def test_remote_endpoint_still_uses_the_proxy_settings(monkeypatch) -> None:
+    from pensieve_traces.builders.llm import _default_opener
+
+    assert _default_opener("https://models.example.invalid/v1") is urllib.request.urlopen
+    assert _default_opener("http://[::1]:11434/v1") is not urllib.request.urlopen
+    assert _default_opener("http://localhost:11434/v1") is not urllib.request.urlopen
+    assert _default_opener("http://not a url") is urllib.request.urlopen

@@ -115,6 +115,45 @@ def test_write_session_redacts_by_default(tmp_path: Path) -> None:
     assert out.read_text().endswith("\n")
 
 
+class MarkAnonymizer:
+    """Changes every string, so a field that is not redacted shows up unchanged."""
+
+    def anonymize_text(self, text: str) -> str:
+        return f"<{text}>"
+
+    def anonymize_value(self, value):
+        if isinstance(value, str):
+            return f"<{value}>"
+        if isinstance(value, dict):
+            return {k: self.anonymize_value(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self.anonymize_value(v) for v in value]
+        return value
+
+
+def test_write_session_redacts_reasoning_and_tool_arguments(tmp_path: Path) -> None:
+    session = Session(
+        id="s",
+        messages=[
+            Message(
+                id="m",
+                role="assistant",
+                text="t",
+                reasoning="think",
+                tool_calls=[ToolCall(id="c", name="n", arguments='{"cmd": "ls", "n": 1}')],
+            )
+        ],
+    )
+    out = tmp_path / "o.jsonl"
+    write_session(session, out, anonymizer=MarkAnonymizer())
+    msg = json.loads(out.read_text().splitlines()[1])["message"]
+    assert msg["reasoningContent"] == "<think>"
+    args = msg["toolCalls"][0]["function"]["arguments"]
+    assert json.loads(args) == {"cmd": "<ls>", "n": 1}
+    assert "think" not in out.read_text().replace("<think>", "")
+    assert '"ls"' not in out.read_text()
+
+
 def test_write_session_no_redact_warns(tmp_path: Path) -> None:
     out = tmp_path / "o.jsonl"
     with pytest.warns(UserWarning, match="Redaction disabled"):
