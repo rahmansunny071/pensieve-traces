@@ -49,6 +49,10 @@ To let the `factory` skill merge by itself, add a permission rule to your own se
 
 See [Development](https://rahmansunny071.github.io/pensieve-traces/reference/development/): `uv sync --locked --extra dev`, ruff, `uv run --no-sync pytest -q`.
 
+## License
+
+MIT (see [`LICENSE`](LICENSE)), except the ConvoMem builder's prompt files in `pensieve_traces/builders/convomem/prompts/`: they are adapted from [Salesforce ConvoMem](https://github.com/SalesforceAIResearch/ConvoMem) and stay under the Apache License 2.0, with Salesforce's copyright header kept in each file and the full text next to them. See [`NOTICE`](NOTICE).
+
 ## Author
 
 Created by **[Sajjadur Rahman](https://sajjadur.net/)** · [rahmansunny071@gmail.com](mailto:rahmansunny071@gmail.com)

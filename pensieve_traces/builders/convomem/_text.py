@@ -1,7 +1,7 @@
 """Text helpers for the filler check, ported unchanged from convomem-arena ``convomem_arena/text.py``.
 
-Source: https://github.com/rahmansunny071/convomem-arena (same author as this repository; the
-repository has no license file, see ``NOTICE``). Only the functions the filler check uses are
+Source: https://github.com/rahmansunny071/convomem-arena (same author as this repository, MIT
+License; see ``NOTICE``). Only the functions the filler check uses are
 ported (``key_terms`` and ``coverage`` are left out). Keep them identical to the source: the dataset
 check (#9) runs convomem-arena's ``check_filler`` with these definitions.
 """
