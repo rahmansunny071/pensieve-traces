@@ -37,6 +37,22 @@ this file overrides the level.
 - **Questions for the maintainer** go on the PR as inline review comments, with options and a
   recommendation. Work continues elsewhere until they're answered.
 
+## Models
+The factory skill (`.claude/skills/factory/`) runs in Claude Code or GitHub Copilot (the CLI or the app)
+and gives each role its own model. Pass the role's model explicitly whenever you spawn it; the names
+differ by harness.
+
+| Role | Claude Code | GitHub Copilot |
+|---|---|---|
+| **Orchestrator**: your session; plans lanes, checks plans, runs the gates, merges | `opus` | `claude-opus-5.5` |
+| **Builder**: plans, builds and fixes one issue; also the resume builder and issue writers | `sonnet` | `claude-sonnet-5.5` |
+| **Reviewer**: the design reviewer and the code reviewer, fresh for each issue | `opus` | `claude-opus-5.5` |
+
+`/model` shows and changes the session's model in both. To use other models, the maintainer edits this
+table. An organization's policy can limit the models on offer: if a role's model isn't available, use the
+closest one that is and say so in the run summary. The Actions-mode workflows set their own model
+(`--model` in `.github/workflows/factory-*.yml`).
+
 ## Setup
 uv sync --locked --extra dev    # same lockfile CI uses
 
