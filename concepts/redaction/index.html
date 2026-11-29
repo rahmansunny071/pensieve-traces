@@ -772,6 +772,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#usernames" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Usernames
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-redaction-covers-on-chat-content" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1244,6 +1255,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#usernames" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Usernames
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-redaction-covers-on-chat-content" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1302,6 +1324,13 @@
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">copy</span> <span class="o">=</span> <span class="n">redact_session</span><span class="p">(</span><span class="n">session</span><span class="p">)</span>  <span class="c1"># scrubbed deep copy, input untouched</span>
 </code></pre></div>
 <p><code>build convomem</code> also redacts through <code>prepare_for_output</code>, once over all inputs, before any model call. Writers must obtain their session through <code>prepare_for_output</code>. It never falls back to unredacted output: without the extra it raises <code>RedactionUnavailableError</code>. Tool-call arguments are redacted as JSON when they parse; arguments that are not valid JSON, or are nested deeper than the interpreter's recursion limit, are redacted as plain text instead (no <code>RecursionError</code> escapes and no original text is returned; deep arguments get the text rules only, not the key-aware JSON rules). Session and message <code>metadata</code> is first normalized to JSON types, because teich only looks inside strings, lists and dicts: a tuple becomes a list, a set or frozenset becomes a sorted list (ordered by <code>repr</code> when the members cannot be compared), a dict key that is not a string, number, boolean or <code>None</code> becomes <code>str(key)</code>, and any other non-JSON value (<code>datetime</code>, <code>bytes</code>, custom objects) becomes <code>str(value)</code> so it is redacted as text. JSON-typed metadata comes out exactly as before, the input session is not mutated, and two keys that collide after conversion raise <code>ValueError</code> rather than dropping data. Readers only produce JSON types today, so this matters for programmatic callers. Ids, tool names, timestamps and usage are left as is. Redaction is pattern-based and best-effort, so review output before sharing.</p>
+<h2 id="usernames">Usernames<a class="headerlink" href="#usernames" title="Permanent link">&para;</a></h2>
+<p>teich replaces a username inside a home path (<code>/Users/jdoe/app</code> becomes <code>/Users/user1/app</code>) and in <code>user user 123</code> listings, and nowhere else. pensieve-traces finishes the job: it collects the usernames from every home path in a session (<code>/home/NAME</code>, <code>/Users/NAME</code>, <code>C:\Users\NAME</code>, and the <code>-Users-NAME-</code> form of Claude Code project folders, in any field, tool results and arguments included), asks teich to redact them, and then replaces each name that teich learned wherever it stands alone, with the same placeholder as in the path: <code>git_branch="jdoe/fix"</code> becomes <code>user1/fix</code>, and <code>whoami</code> output <code>jdoe</code> becomes <code>user1</code>. This covers <code>title</code>, <code>git_branch</code>, message text, reasoning, tool-call arguments and metadata.</p>
+<ul>
+<li>Whole words only, case-insensitive: <code>jdoes</code> and <code>jdoerr</code> stay as they are, <code>JDoe</code> is replaced.</li>
+<li>A name is replaced only if it appeared in a home path of the same session. A bare name that never shows up in a path cannot be learned, and a name seen in another session of the same dataset is not carried over.</li>
+<li>Names shorter than three characters, names with characters other than ASCII letters, digits, <code>.</code>, <code>_</code> and <code>-</code> (<code>josé</code>), names that look like a placeholder (<code>user2</code>) and generic account names (<code>root</code>, <code>ubuntu</code>, <code>app</code>, <code>dev</code>, <code>user</code> and a few more) are not replaced as bare words (generic names name a role, not a person, and replacing them would damage ordinary text). Their paths are still redacted by teich.</li>
+</ul>
 <h2 id="what-redaction-covers-on-chat-content">What redaction covers on chat content<a class="headerlink" href="#what-redaction-covers-on-chat-content" title="Permanent link">&para;</a></h2>
 <p>teich was tuned on coding sessions. Measured on <code>redact_session</code> (teich 0.3.8, the version <code>uv.lock</code> pins, plus a small pre-pass that also replaces an email address directly followed by a period, or next to a literal backslash-<code>n</code>, <code>r</code> or <code>t</code> escape) on a synthetic claude.ai-style chat (<code>tests/fixtures/redact/chat_pii_session.json</code>), pinned by <code>tests/test_redact_chat_coverage.py</code> so a teich upgrade that changes coverage shows up as a test change:</p>
 <table>
@@ -1362,7 +1391,7 @@
 </tr>
 </tbody>
 </table>
-<p>Not covered: an address with <code>=</code> right before it and a literal escape next to it (<code>email=a@b.invalid\n</code>; teich's key=value rules apply instead); an address followed by a period and then a letter, digit, <code>-</code>, <code>_</code>, <code>%</code> or <code>+</code> with no space (<code>name@host.invalid.I will</code>, <code>.5</code>, <code>.2024</code>, <code>.-x</code>), which teich also misses. Phone and address matching depends on the surrounding phrasing (teich 0.3.8 replaces an address only after phrases like "I live at" or "address:"; "My address is …", "Send it to …" and "Deliver to …" are left as is). Redaction does not catch chat personal data in general: review claude.ai traces before sharing them. One privacy gap is known and still open: a username learned from a home path survives as a bare word in other fields (<a href="https://github.com/rahmansunny071/pensieve-traces/issues/23">#23</a>); see <a href="../../reference/limitations/">Limitations</a>.</p>
+<p>Not covered: an address with <code>=</code> right before it and a literal escape next to it (<code>email=a@b.invalid\n</code>; teich's key=value rules apply instead); an address followed by a period and then a letter, digit, <code>-</code>, <code>_</code>, <code>%</code> or <code>+</code> with no space (<code>name@host.invalid.I will</code>, <code>.5</code>, <code>.2024</code>, <code>.-x</code>), which teich also misses. Phone and address matching depends on the surrounding phrasing (teich 0.3.8 replaces an address only after phrases like "I live at" or "address:"; "My address is …", "Send it to …" and "Deliver to …" are left as is). Redaction does not catch chat personal data in general: review claude.ai traces before sharing them.</p>
 <h2 id="a-local-endpoint-can-still-be-remote">A local endpoint can still be remote<a class="headerlink" href="#a-local-endpoint-can-still-be-remote" title="Permanent link">&para;</a></h2>
 <p><code>build convomem</code> sends redacted text to the model endpoint you give with <code>--base-url</code>. It refuses a host that is not <code>localhost</code>, <code>127.0.0.1</code> or <code>[::1]</code> unless you pass <code>--allow-remote-model</code>, but that check only looks at the host name. An adapter on <code>localhost</code> (for example an OpenAI-compatible server in front of a hosted chat service) can forward the text to a remote service, and the command cannot tell. Treat such an endpoint as remote: redaction is best-effort, so know where the text ends up.</p>
 
