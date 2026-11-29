@@ -24,7 +24,7 @@ pi (later)  ─┘            timestamp, role, text,      ├─ ConvoMem conver
                         + redaction (on by default)
 ```
 
-> **Privacy.** Traces can contain prompts, tool output, local paths, secrets, private code and personal data. Redaction is on by default, but review anything before you publish it, and keep datasets private when unsure.
+> **Privacy.** Traces can contain prompts, tool output, local paths, secrets, private code and personal data. Redaction is on by default, but review anything before you publish it, and keep datasets private when unsure. Metadata is redacted whatever container holds a string: tuples and sets become lists, other non-JSON values become text (see [Redaction and privacy](https://rahmansunny071.github.io/pensieve-traces/concepts/redaction/)).
 
 ## Quick start
 
