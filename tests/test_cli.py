@@ -367,3 +367,17 @@ def test_load_sessions_mixed_inputs() -> None:
     assert [
         s.id for s in cli.load_sessions(EXPORT / "conversations.json", "claude-ai")
     ] == EXPORT_IDS
+
+
+def test_convomem_duplicate_session_ids_fail_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sessions = cli.load_sessions(CONVOMEM)
+    monkeypatch.setattr(cli, "load_sessions", lambda *a, **k: [*sessions, sessions[0]])
+    out = tmp_path / "out"
+    assert (
+        run(str(CONVOMEM), "--to", "convomem-conversations", "--no-redact", "--out", str(out)) == 1
+    )
+    err = capsys.readouterr().err
+    assert "pensieve-traces: error: duplicate session id" in err and "Traceback" not in err
+    assert not out.exists() or list(out.iterdir()) == []
