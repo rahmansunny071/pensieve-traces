@@ -20,6 +20,16 @@ pensieve-traces build convomem path/to/<project-dir> path/to/claude-export \
 - **Topics (optional):** see [Topics](../guides/topics.md).
 - **Where things go:** the dataset is written to a temporary directory beside `--out` and moved into place, so a failed run leaves nothing half-written. The command refuses an `--out` that is, or is inside, an input, that is a file, or that already holds `core_benchmark/` or `build_manifest.json`, and it never replaces an existing file. The model reply cache lives beside the dataset in `<out>.cache/` (or `--cache-dir`), so sharing the dataset folder never ships model outputs; the cache directory is refused inside an input or inside `--out`. A rerun reuses the cache.
 
+## Building with a chat-model endpoint
+
+A hosted model, or a local adapter in front of one (an OpenAI-compatible server that forwards to a chat service), works with `--base-url`. These habits come from a real build against such an endpoint:
+
+- **Estimate the cost first.** Run a small, representative slice (a few inputs, or one `--topics` group) before a full build. The real build cost about twice its first estimate.
+- **Keep the reply cache between builds.** `--cache-dir` (default `<out>.cache/`) stores every model reply, keyed on the exact request. After you fix a prompt or change a setting, a rebuild only re-sends the requests that changed: the rebuild in that real build cost about half as much as the first run. Keep the same cache directory, and the same input order (see Redaction above), between builds.
+- **Read the drop counters after every build.** `build_manifest.json` has the drop counts of each step (`extract_stats`, `item_stats`: `dropped_bad_json`, `dropped_verification`, and so on). When one reason drops a large share, over about 30%, it is usually a prompt or parsing problem rather than bad data: look at it before building more.
+- **Over-generate.** Verification and the code checks drop many candidates, so give the build more input than you need items.
+- **"localhost" is not always local.** `--allow-remote-model` only looks at the host name of `--base-url`. An adapter listening on `localhost` can forward your text to a remote service, for example an OpenAI-compatible server in front of GitHub Copilot. The command then treats the endpoint as local, never sends the requests through your proxy settings, and does not ask for `--allow-remote-model`, yet your redacted text still leaves your machine. Check where the adapter forwards to before you run a build with it. See [Redaction and privacy](../concepts/redaction.md).
+
 !!! warning "Privacy"
     The dataset is about you: it holds facts from your conversations. Review it before sharing, keep it private, and remember that redaction is pattern-based (see the table in [Redaction and privacy](../concepts/redaction.md)). The cache holds model replies about your conversations too.
 
