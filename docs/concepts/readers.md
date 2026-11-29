@@ -16,7 +16,7 @@ session = read_session("path/to/<session>.jsonl")
 sessions = read_project("path/to/project-dir")  # *.jsonl; subagent files merge into their session
 ```
 
-Records sharing a `requestId` stay separate messages; token usage is attached only to the last one so sums are not double-counted. A message whose `parentUuid` names a record that yields no message (an `attachment` or `progress` record, or an assistant record with only redacted thinking) is re-parented to the nearest earlier ancestor that did, or to `None` when no such ancestor is in the session (a root, an unknown uuid or a cycle), instead of keeping a dangling id; only the two ids of dropped records are read. Malformed input raises `ClaudeCodeParseError` with the file path and line number. The reader does no redaction.
+Records sharing a `requestId` stay separate messages; token usage is attached only to the last one so sums are not double-counted. A message whose `parentUuid` names a record that yields no message (an `attachment` or `progress` record, or an assistant record with only redacted thinking) is re-parented to the nearest earlier ancestor that did, or to `None` when no such ancestor is in the session (a root, an unknown uuid or a cycle), instead of keeping a dangling id; only the two ids of dropped records are read. Malformed input raises `ClaudeCodeParseError` with the file path and line number, with one exception: a last non-empty line that is not valid JSON (a session still being written, or a truncated file) is skipped with a `UserWarning` that names the file and line. The reader does no redaction.
 
 ## Reading claude.ai exports
 
