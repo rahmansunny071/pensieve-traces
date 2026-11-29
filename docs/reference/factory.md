@@ -26,12 +26,12 @@ Work happens through an issue-driven factory, either on Claude Code GitHub Actio
 
 Agent rules live in [`CLAUDE.md`](https://github.com/rahmansunny071/pensieve-traces/blob/main/CLAUDE.md); the stage prompts in [`.claude/commands/`](https://github.com/rahmansunny071/pensieve-traces/tree/main/.claude/commands).
 
-The **`factory` skill** (`.claude/skills/factory/`) runs the same pipeline from a Claude Code session. Two of its rules:
+The **`factory` skill** (`.claude/skills/factory/`) runs the same pipeline from a Claude Code or GitHub Copilot session, with the model for each role taken from the "Models" section of `CLAUDE.md`. Two of its rules:
 
 - **Docs ship with the code:** every PR updates the docs its change affects, and its Handoff says which (or why none). Older mismatches become sub-issues of the "Documentation tech-debt" issue (#43).
 - **Ready to merge:** if every gate passes but the merge is refused (the harness denies it or GitHub rejects it), the skill never works around it. It labels the PR `factory:ready-to-merge`, comments the exact merge command and carries on; `queue.py` and the end-of-run report list what waits for you. To let it merge by itself instead, see [Letting the factory merge for you](#letting-the-factory-merge-for-you).
 
-Two companion skills ship with it. **`sync-root-factory`** (`.claude/skills/sync-root-factory/`) brings the factory skill up to the latest agent-factory release as a PR ("sync the factory to the latest release"); the version this repo is on is in `.claude/skills/factory/VERSION`. **`factory-lesson`** (`.claude/skills/factory-lesson/`) files a factory problem as a `lesson` issue in agent-factory ("file a factory lesson: …"), after one confirmation and with no real data in the text.
+Three companion skills ship with it. **`sync-root-factory`** (`.claude/skills/sync-root-factory/`) brings the factory skill up to the latest agent-factory release as a PR ("sync the factory to the latest release"); the version this repo is on is in `.claude/skills/factory/VERSION`. **`factory-lesson`** (`.claude/skills/factory-lesson/`) files a factory problem as a `lesson` issue in agent-factory ("file a factory lesson: …"), after one confirmation and with no real data in the text. **`factory-ci`** (`.claude/skills/factory-ci/`) sets up an opt-in CI runner pool on the maintainer's Mac ("set up CI runners"). This repo's `ci.yml` doesn't route jobs to the pool yet, so CI runs on GitHub-hosted runners.
 
 ## Letting the factory merge for you
 

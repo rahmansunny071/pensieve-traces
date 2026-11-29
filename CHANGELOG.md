@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Factory skills synced to amplifactory v0.17.0: the `factory` skill runs in GitHub Copilot as well as Claude Code (new "Models" section in `CLAUDE.md`), merge gates watch the PR head commit's run and retarget stacked PRs first, an opt-in Copilot merge hook (`merge_hook.py`), and the new opt-in `factory-ci` skill for a local CI runner pool.
+
 ## 0.1.0 (2026-11-25)
 
 - Installs come from GitHub, pinned to the release tag; the package is not on PyPI; `__version__` reads the installed version; install hints point at GitHub (#86).
