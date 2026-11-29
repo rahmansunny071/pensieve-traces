@@ -1195,6 +1195,7 @@
 <li><strong>A username learned from a home path stays elsewhere</strong> (<a href="https://github.com/rahmansunny071/pensieve-traces/issues/23">#23</a>). Redaction replaces the path (<code>/home/jdoe/app</code>), but the bare word <code>jdoe</code> survives in other fields, such as a branch name (<code>jdoe/fix-login</code>) or the output of <code>whoami</code>.</li>
 </ul>
 </li>
+<li><strong>A <code>localhost</code> model endpoint may still be remote.</strong> <code>build convomem</code> only checks the host of <code>--base-url</code>; an adapter on <code>localhost</code> can forward your (redacted) text to a hosted service. See <a href="../../concepts/redaction/#a-local-endpoint-can-still-be-remote">Redaction and privacy</a>.</li>
 <li><strong>Email followed by a period and then text</strong> with no space (<code>name@host.invalid.I will</code>) is not covered.</li>
 <li><strong>The Hub's rendering of the <code>claude.ai</code> harness id is unverified</strong> (STS only lists <code>llama.app</code>).</li>
 <li><strong>OpenRouter Broadcast</strong> output is planned, not available. Other agent readers (codex, pi) are later.</li>

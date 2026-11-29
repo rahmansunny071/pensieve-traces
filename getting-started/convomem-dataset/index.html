@@ -572,6 +572,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build a ConvoMem dataset
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -588,6 +606,38 @@
   
 
       </a>
+      
+        
+
+  
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#building-with-a-chat-model-endpoint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Building with a chat-model endpoint
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -1176,6 +1226,25 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#building-with-a-chat-model-endpoint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Building with a chat-model endpoint
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -1206,11 +1275,20 @@
 </code></pre></div>
 <ul>
 <li><strong>Inputs:</strong> one or more, in any mix (a Claude Code project directory or session file, a claude.ai export directory or <code>conversations.json</code>), detected as for <code>convert</code> (<code>--from</code> forces one reader for all inputs). Sessions with the same id across inputs are read once (the first wins); the Python functions instead refuse a repeated id with a <code>ValueError</code>.</li>
-<li><strong>Model endpoint:</strong> any OpenAI-compatible server, by default a local Ollama (<code>--base-url http://localhost:11434/v1</code>). <code>--api-key-env NAME</code> names the environment variable holding a key (never a flag; the command fails early if it is unset). A <code>--base-url</code> that is not <code>localhost</code>, <code>127.0.0.1</code> or <code>[::1]</code> is refused unless <code>--allow-remote-model</code> is given, and a URL with embedded credentials is always refused. Requests to a local endpoint never go through a proxy: <code>HTTP_PROXY</code>, <code>HTTPS_PROXY</code> and <code>ALL_PROXY</code> are ignored for <code>localhost</code>, <code>127.0.0.1</code> and <code>[::1]</code>, so the text stays on your machine. A remote endpoint (with <code>--allow-remote-model</code>) follows the proxy settings as usual. Before the first model call the command prints which endpoint receives the text. The command never contacts the Hub; uploading stays a separate, explicit <code>upload</code> run.</li>
+<li><strong>Model endpoint:</strong> any OpenAI-compatible server, by default a local Ollama (<code>--base-url http://localhost:11434/v1</code>). <code>--api-key-env NAME</code> names the environment variable holding a key (never a flag; the command fails early if it is unset). A <code>--base-url</code> that is not <code>localhost</code>, <code>127.0.0.1</code> or <code>[::1]</code> is refused unless <code>--allow-remote-model</code> is given, and a URL with embedded credentials is always refused. Requests to a local endpoint never go through a proxy: <code>HTTP_PROXY</code>, <code>HTTPS_PROXY</code> and <code>ALL_PROXY</code> are ignored for <code>localhost</code>, <code>127.0.0.1</code> and <code>[::1]</code>, so the text is not sent to a proxy (but a localhost adapter can still forward it: see <a href="#building-with-a-chat-model-endpoint">Building with a chat-model endpoint</a>). A remote endpoint (with <code>--allow-remote-model</code>) follows the proxy settings as usual. Before the first model call the command prints which endpoint receives the text. The command never contacts the Hub; uploading stays a separate, explicit <code>upload</code> run.</li>
 <li><strong>Redaction</strong> is on by default and runs once, with one anonymizer, over all inputs before any text reaches the model, so placeholders are consistent across conversations, evidence and filler. It is best-effort: see <a href="../../concepts/redaction/">Redaction and privacy</a> for what it misses (names, health details and money amounts in chats, for example). Without the <code>redact</code> extra the command exits with an error and writes nothing; <code>--no-redact</code> sends and writes unredacted text and prints a warning. Sessions are redacted in input order, so adding or reordering inputs can change placeholders and miss part of the cache.</li>
 <li><strong>Output:</strong> see <a href="../../concepts/output-formats/#convomem-dataset-layout">Output formats</a>.</li>
 <li><strong>Topics (optional):</strong> see <a href="../../guides/topics/">Topics</a>.</li>
 <li><strong>Where things go:</strong> the dataset is written to a temporary directory beside <code>--out</code> and moved into place, so a failed run leaves nothing half-written. The command refuses an <code>--out</code> that is, or is inside, an input, that is a file, or that already holds <code>core_benchmark/</code> or <code>build_manifest.json</code>, and it never replaces an existing file. The model reply cache lives beside the dataset in <code>&lt;out&gt;.cache/</code> (or <code>--cache-dir</code>), so sharing the dataset folder never ships model outputs; the cache directory is refused inside an input or inside <code>--out</code>. A rerun reuses the cache.</li>
+</ul>
+<h2 id="building-with-a-chat-model-endpoint">Building with a chat-model endpoint<a class="headerlink" href="#building-with-a-chat-model-endpoint" title="Permanent link">&para;</a></h2>
+<p>A hosted model, or a local adapter in front of one (an OpenAI-compatible server that forwards to a chat service), works with <code>--base-url</code>. These habits come from a real build against such an endpoint:</p>
+<ul>
+<li><strong>Estimate the cost first.</strong> Run a small, representative slice (a few session files, or one small export) before a full build. In one real build, the cost came out at about twice its first estimate.</li>
+<li><strong>Keep the reply cache between builds.</strong> <code>--cache-dir</code> (default <code>&lt;out&gt;.cache/</code>) stores every model reply, keyed on the exact request. After you fix a prompt or change a setting, a rebuild only re-sends the requests that changed: in that real build, the rebuild cost about half as much as the first run (a changed extraction reply also changes the later requests that depend on it, so those are re-sent too). Keep the same cache directory, and the same input order (see Redaction above), between builds.</li>
+<li><strong>Read the drop counters after every build.</strong> <code>build_manifest.json</code> has the drop counts of each step (<code>extract_stats</code>, <code>item_stats</code>: <code>dropped_bad_json</code>, <code>dropped_verification</code>, and so on). When one reason drops a large share, over about 30%, it is usually a prompt or parsing problem rather than bad data: look at it before building more.</li>
+<li><strong>Over-generate.</strong> Verification and the code checks drop many candidates, so give the build more input than you need items.</li>
+<li><strong>"localhost" is not always local.</strong> <code>--allow-remote-model</code> only looks at the host name of <code>--base-url</code>. An adapter listening on <code>localhost</code> can forward your text to a remote service, for example an OpenAI-compatible server in front of GitHub Copilot. The command then treats the endpoint as local, never sends the requests through your proxy settings, and does not ask for <code>--allow-remote-model</code>, yet your text (redacted unless <code>--no-redact</code>) still leaves your machine. The "sending … to the model endpoint localhost:PORT" line the command prints does not prove otherwise. Check where the adapter forwards to before you run a build with it. See <a href="../../concepts/redaction/">Redaction and privacy</a>.</li>
 </ul>
 <div class="admonition warning">
 <p class="admonition-title">Privacy</p>
