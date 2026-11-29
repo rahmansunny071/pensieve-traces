@@ -405,6 +405,8 @@ def test_check_verification_failure_drops_and_verify_false_skips_it() -> None:
     wrong = all_categories_router(**{JUDGE: "WRONG"})
     items, st = run(cands, [a, b, f], wrong)
     assert items == [] and st.dropped_verification >= 1
+    assert sum(st.dropped_verification_by_category.values()) == st.dropped_verification
+    assert st.dropped_verification_by_category["user_facts"] >= 1
     assert wrong.with_needle(VERIFY)
     off = all_categories_router(**{JUDGE: "WRONG"})
     items, st = run(cands, [a, b, f], off, verify=False)

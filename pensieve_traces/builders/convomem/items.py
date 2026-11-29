@@ -163,6 +163,9 @@ class Stats:
     dropped_answer_in_filler: int = 0
     dropped_topic_in_filler: int = 0
     dropped_verification: int = 0
+    dropped_verification_by_category: dict[str, int] = field(
+        default_factory=lambda: dict.fromkeys(CATEGORIES, 0)
+    )
     items: int = 0
     items_by_category: dict[str, int] = field(default_factory=lambda: dict.fromkeys(CATEGORIES, 0))
 
@@ -494,6 +497,7 @@ def build_items(
                 continue
             if verify and not _verified(run, item):
                 stats.dropped_verification += 1
+                stats.dropped_verification_by_category[category] += 1
                 continue
             seen_questions.add(key)
             items.append(item)
