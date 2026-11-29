@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `convert` polish for claude.ai input: `convert --to sts` skips conversations with no messages with a one-line stderr note (count and ids) instead of writing header-only files that `upload` would push; the `--no-redact` warning prints once per run; the out-dir guard says "input files"; `load_sessions` accepts a `str` path; the ConvoMem export test asserts exact ids (#62).
 - `check-convomem` also checks each conversation's `messages` and each message's `speaker` and `text` (evidence and filler files), mirrors convomem-arena's `evidence_speaker_mismatch`, rejects `01_evidence` folders, and reports deeply nested JSON as a problem instead of a traceback; the main-path test asserts real `build convomem` output passes (#71).
 - `convert --to sts` is all or nothing: a failure leaves no new files (only this run's temporary files are removed, existing files are never touched), and session ids that differ only in case are refused; the writer-level redaction test uses an anonymizer that changes values, and the entry-point test reads the installed metadata. `is_error` stays dropped (STS has no field for it) (#36).
 - CI runs `mkdocs build --strict` on every pull request (new job "Docs build" in `ci.yml`), so a broken docs link fails before merge instead of at deploy; `CLAUDE.md`'s checks list gains the matching step (#83).

@@ -29,3 +29,6 @@ None. Choices: skip applies to the STS path only; if every session is empty, not
 
 ## Size estimate
 S
+
+## Implementation notes
+- Built as planned. `_drop_empty` runs after the `--out` guard so a refused run prints no skip note. Warning dedupe is by message text in `_write_sts_all`. A Claude Code folder's empty session (`sess-z` in the fixture) is also skipped, which changed `test_convert_directory_one_file_per_session`.

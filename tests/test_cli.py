@@ -56,10 +56,14 @@ def test_convert_include_sidechains(tmp_path: Path, fake_teich: None) -> None:
     assert "SUBAGENT TASK" in (tmp_path / "sess-sts.jsonl").read_text()
 
 
-def test_convert_directory_one_file_per_session(tmp_path: Path, fake_teich: None) -> None:
+def test_convert_directory_one_file_per_session(
+    tmp_path: Path, fake_teich: None, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert run(str(PROJECT), "--to", "sts", "--out", str(tmp_path)) == 0
     files = sorted(p.name for p in tmp_path.iterdir())
-    assert files == ["sess-p0.jsonl", "sess-p1.jsonl", "sess-q.jsonl", "sess-z.jsonl"]
+    # sess-z has no messages, so it is skipped with a note instead of a header-only file.
+    assert files == ["sess-p0.jsonl", "sess-p1.jsonl", "sess-q.jsonl"]
+    assert "skipped 1 empty conversation(s) (no messages): sess-z" in capsys.readouterr().err
     for p in tmp_path.iterdir():
         assert json.loads(p.read_text().splitlines()[0])["type"] == "session"
 
@@ -110,7 +114,8 @@ def test_out_in_input_dir_refused(
     assert src.read_bytes() == original
     assert sorted(p.name for p in project.iterdir()) == ["sess-sts.jsonl"]
     err = capsys.readouterr().err
-    assert err.count("\n") == 1 and "not overwritten" in err
+    assert err.count("\n") == 1 and "input files are not overwritten" in err
+    assert "original session files" not in err
 
 
 def test_out_is_input_file_dir_refused(
@@ -325,6 +330,7 @@ def test_convomem_rejects_sidechains_flag(
 
 EXPORT = FIX / "claude_ai" / "export"
 EXPORT_IDS = ["conv-plain", "conv-tools", "conv-branch", "conv-attach", "conv-empty"]
+NON_EMPTY_IDS = [i for i in EXPORT_IDS if i != "conv-empty"]
 
 
 def _copy_export(tmp_path: Path) -> Path:
@@ -344,7 +350,7 @@ def test_convert_claude_ai_sts(tmp_path: Path, fake_teich: None, target: str) ->
     src = EXPORT if target == "dir" else EXPORT / "conversations.json"
     out = tmp_path / "out"
     assert run(str(src), "--to", "sts", "--out", str(out)) == 0
-    assert sorted(p.stem for p in out.iterdir()) == sorted(EXPORT_IDS)
+    assert sorted(p.stem for p in out.iterdir()) == sorted(NON_EMPTY_IDS)
     header = json.loads((out / "conv-plain.jsonl").read_text().splitlines()[0])
     assert header["harness"] == "claude.ai"
     assert header["pensieveRedacted"] is True
@@ -359,7 +365,7 @@ def test_convert_claude_ai_convomem(tmp_path: Path, fake_teich: None) -> None:
     ]
     payload = json.loads((out / "conversations.json").read_text())
     ids = {c["id"] for c in payload["evidence_items"][0]["conversations"]}
-    assert ids <= set(EXPORT_IDS) and ids
+    assert ids == {"conv-plain", "conv-tools", "conv-branch", "conv-attach"}
 
 
 @pytest.mark.parametrize("to", ["sts", "convomem-conversations"])
@@ -373,7 +379,8 @@ def test_claude_ai_out_in_export_dir_refused(
     assert _snapshot(export) == before
     assert not (export / "sub").exists()
     err = capsys.readouterr().err
-    assert err.count("\n") == 1 and "not overwritten" in err
+    assert err.count("\n") == 1 and "input files are not overwritten" in err
+    assert "original session files" not in err
 
 
 def test_claude_ai_out_beside_conversations_file_refused(
@@ -401,8 +408,9 @@ def test_claude_ai_no_redact_warns(
 ) -> None:
     out = tmp_path / "out"
     assert run(str(EXPORT), "--to", "sts", "--out", str(out), "--no-redact") == 0
-    assert len(list(out.iterdir())) == len(EXPORT_IDS)
-    assert "warning" in capsys.readouterr().err
+    assert len(list(out.iterdir())) == len(NON_EMPTY_IDS)
+    err = capsys.readouterr().err
+    assert err.count("Redaction disabled") == 1  # once, not once per conversation
 
 
 def test_ambiguous_dir_errors_and_from_resolves(
@@ -415,7 +423,7 @@ def test_ambiguous_dir_errors_and_from_resolves(
     err = capsys.readouterr().err
     assert "ambiguous" in err and "--from" in err and not out.exists()
     assert run(str(mixed), "--from", "claude-ai", "--to", "sts", "--out", str(out)) == 0
-    assert sorted(p.stem for p in out.iterdir()) == sorted(EXPORT_IDS)
+    assert sorted(p.stem for p in out.iterdir()) == sorted(NON_EMPTY_IDS)
     out2 = tmp_path / "out2"
     assert run(str(mixed), "--from", "claude-code", "--to", "sts", "--out", str(out2)) == 0
     assert [p.name for p in out2.iterdir()] == ["sess-sts.jsonl"]
@@ -454,3 +462,42 @@ def test_load_sessions_mixed_inputs() -> None:
     assert [
         s.id for s in cli.load_sessions(EXPORT / "conversations.json", "claude-ai")
     ] == EXPORT_IDS
+
+
+def test_load_sessions_accepts_str_paths() -> None:
+    assert [s.id for s in cli.load_sessions(str(EXPORT))] == EXPORT_IDS
+    assert len(cli.load_sessions(str(SESSION))) == 1
+
+
+def test_empty_conversation_is_skipped_with_a_note(
+    tmp_path: Path, fake_teich: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "out"
+    assert run(str(EXPORT), "--to", "sts", "--out", str(out)) == 0
+    assert not (out / "conv-empty.jsonl").exists()
+    err = capsys.readouterr().err
+    assert "skipped 1 empty conversation(s)" in err and "conv-empty" in err
+    assert err.count("skipped") == 1
+
+
+def test_all_empty_writes_nothing_and_says_so(
+    tmp_path: Path, fake_teich: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    src = tmp_path / "export"
+    src.mkdir()
+    data = json.loads((EXPORT / "conversations.json").read_text())
+    (src / "conversations.json").write_text(
+        json.dumps([c for c in data if c["uuid"] == "conv-empty"])
+    )
+    out = tmp_path / "out"
+    assert run(str(src), "--to", "sts", "--out", str(out)) == 0
+    assert not any(out.iterdir())
+    assert "skipped 1 empty conversation(s)" in capsys.readouterr().err
+
+
+def test_sidechain_only_session_is_empty_unless_sidechains_included() -> None:
+    from pensieve_traces.model import Message, Role, Session
+
+    side = Session(id="s", messages=[Message(id="m", role=Role.USER, text="x", is_sidechain=True)])
+    assert cli._drop_empty([side], include_sidechains=False) == []
+    assert cli._drop_empty([side], include_sidechains=True) == [side]
