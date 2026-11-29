@@ -1284,6 +1284,7 @@
 <h1 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h1>
 <h2 id="unreleased">Unreleased<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <ul>
+<li>ConvoMem extraction hardening: a deeply nested model reply or a directory at a cache-entry path now fails one window instead of aborting <code>extract_candidates</code>; a repeated session id raises <code>DuplicateSessionIdError</code> (a <code>ValueError</code>) from <code>extract_candidates</code> and <code>sessions_to_conversations_with_ids</code>, and <code>convert</code> reports it without a traceback (#59, #41).</li>
 <li>Claude Code reader rejects negative <code>message.usage</code> token counts with a <code>ClaudeCodeParseError</code> carrying the file path and line; <code>Usage</code> itself is unchanged (#19).</li>
 <li>Claude Code reader: a message-id collision between files of one session (crafted input such as a record uuid <code>x#0</code> next to a multi-part record <code>x</code>) raises <code>ClaudeCodeParseError</code> naming both files and lines, instead of a bare <code>ValueError</code> from <code>Session</code> (#18).</li>
 <li>Redaction: tool-call arguments nested deeper than the recursion limit are redacted as plain text instead of raising <code>RecursionError</code> (#26).</li>

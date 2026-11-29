@@ -1228,12 +1228,12 @@
 </tr>
 <tr>
 <td>ConvoMem conversations</td>
-<td><code>pensieve_traces.writers.convomem.write_conversations(sessions, out_dir)</code>, and <code>sessions_to_conversations(sessions)</code> / <code>sessions_to_conversations_with_ids(sessions)</code> (no redaction); <code>tool_activity="drop"</code> omits tool-call summaries</td>
+<td><code>pensieve_traces.writers.convomem.write_conversations(sessions, out_dir)</code>, and <code>sessions_to_conversations(sessions)</code> / <code>sessions_to_conversations_with_ids(sessions)</code> (no redaction); <code>tool_activity="drop"</code> omits tool-call summaries; a repeated session id raises <code>DuplicateSessionIdError</code> (a <code>ValueError</code>)</td>
 <td><a href="../../concepts/output-formats/#convomem-conversations">Output formats</a></td>
 </tr>
 <tr>
 <td>ConvoMem builder</td>
-<td><code>pensieve_traces.builders.convomem</code>: <code>extract_candidates</code>, <code>build_items</code>, <code>dataset</code></td>
+<td><code>pensieve_traces.builders.convomem</code>: <code>extract_candidates</code>, <code>build_items</code>, <code>dataset</code>; each session id may appear once (<code>ValueError</code> otherwise), and a window whose reply is unparseable or cannot be cached fails alone</td>
 <td><a href="../../getting-started/convomem-dataset/">Build a ConvoMem dataset</a></td>
 </tr>
 <tr>
