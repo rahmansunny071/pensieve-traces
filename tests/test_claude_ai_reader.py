@@ -2,13 +2,17 @@
 
 import json
 import shutil
+import zipfile
 from pathlib import Path
 
 import pytest
 
 from pensieve_traces import Role
 from pensieve_traces.readers.claude_ai import HARNESS, ClaudeAiParseError, read_export
-from pensieve_traces.writers.convomem import sessions_to_conversations
+from pensieve_traces.writers.convomem import (
+    sessions_to_conversations,
+    sessions_to_conversations_with_ids,
+)
 from pensieve_traces.writers.sts import session_to_sts_lines
 
 FIX = Path(__file__).parent / "fixtures" / "claude_ai" / "export"
@@ -132,10 +136,7 @@ def test_injected_block_attachments_and_placeholders():
         None,
     )
     assert (user.id, user.is_meta, user.parent_id) == ("a1", False, "a1#0")
-    assert (
-        user.text
-        == "Read this\n\n[attached: Spec.pdf]\n\n[image]\n\n[attached: pic.png]\n\n[attached: spec.txt]"
-    )
+    assert user.text == "Read this\n\n[attached: Spec.pdf]\n\n[image]\n\n[attached: spec.txt]"
     assert reply.parent_id == "a1"
 
 
@@ -184,9 +185,103 @@ def test_wrong_sender_block_is_placeholder(tmp_path):
 
 def test_output_flows_through_writers():
     sessions = read_export(FIX)
-    for s in sessions:
-        session_to_sts_lines(s)
-    assert sessions_to_conversations(sessions)
+    sts = {s.id: session_to_sts_lines(s) for s in sessions}
+    assert sts["conv-tools"][0]["harness"] == "claude.ai"
+    tool_lines = [ln["message"] for ln in sts["conv-tools"][1:] if ln["message"]["role"] == "tool"]
+    assert [m["toolCallId"] for m in tool_lines] == ["tu1", "tu2"]
+    conversations, id_map = sessions_to_conversations_with_ids(sessions)
+    assert "t2#0" in id_map["conv-tools"] and id_map["conv-tools"][-1] == "t3"
+    attach = next(c for c in conversations if c["id"] == "conv-attach")
+    assert "Today is a day." not in json.dumps(attach)  # the is_meta message is not exported
+    assert id_map["conv-attach"] == ["a1", "a2"]
+    assert sessions_to_conversations(sessions) == conversations
+
+
+def test_equal_created_at_leaves_keep_the_later_one_in_file_order(tmp_path):
+    same = "2026-03-01T10:01:00Z"
+    data = conv(
+        msg("a"),
+        msg("b", "a", "assistant", created=same, content=[{"type": "text", "text": "first"}]),
+        msg("c", "a", "assistant", created=same, content=[{"type": "text", "text": "second"}]),
+    )
+    s = read_export(write_export(tmp_path, data))[0]
+    assert [m.id for m in s.messages] == ["a", "c"]
+    assert s.metadata["dropped_branch_messages"] == 1
+
+
+def test_no_parent_key_chains_messages_in_file_order(tmp_path):
+    messages = [msg("a"), msg("b", sender="assistant"), msg("c")]
+    for m in messages:
+        del m["parent_message_uuid"]
+    s = read_export(write_export(tmp_path, conv(*messages)))[0]
+    assert [(m.id, m.parent_id) for m in s.messages] == [("a", None), ("b", "a"), ("c", "b")]
+    assert s.metadata["dropped_branch_messages"] == 0
+
+
+def test_parent_key_on_some_messages_is_not_chained(tmp_path):
+    first, second = msg("a"), msg("b", sender="assistant")
+    del second["parent_message_uuid"]  # one message lacks the key: it stays a root
+    s = read_export(write_export(tmp_path, conv(first, second)))[0]
+    assert [m.id for m in s.messages] == ["b"]
+    assert s.metadata["dropped_branch_messages"] == 1
+
+
+def test_missing_content_falls_back_to_top_level_text(tmp_path):
+    only_text = msg("a")
+    del only_text["content"]
+    only_text["text"] = "hello"
+    empty_content = msg("b", "a", "assistant", content=[], text="ignored")
+    null_content = msg("c", "b", content=None, text="ignored")
+    no_text = msg("d", "c", "assistant")
+    del no_text["content"]
+    data = conv(only_text, empty_content, null_content, no_text)
+    s = read_export(write_export(tmp_path, data))[0]
+    assert seq(s) == [("a", "user", None, "hello")]
+    assert s.metadata["dropped_branch_messages"] == 0
+
+
+def test_missing_content_text_on_assistant_message(tmp_path):
+    m = msg("a", sender="assistant", text="reply")
+    del m["content"]
+    s = read_export(write_export(tmp_path, conv(m)))[0]
+    assert seq(s) == [("a", "assistant", None, "reply")]
+
+
+def test_files_entry_for_a_block_file_is_not_a_second_placeholder(tmp_path):
+    blocks = [
+        {"type": "text", "text": "see"},
+        {"type": "image", "file_uuid": "f1"},
+        {"type": "document", "title": "Doc", "file_uuid": "f2"},
+    ]
+    files = [
+        {"file_uuid": "f1", "file_name": "x.png"},
+        {"file_uuid": "f2", "file_name": "doc.pdf"},
+        {"file_uuid": "f3", "file_name": "y.png"},
+        {"file_uuid": "f3", "file_name": "y-again.png"},
+        {"file_name": "no-uuid-1.png"},
+        {"file_name": "no-uuid-2.png"},
+    ]
+    data = conv(msg(content=blocks, files=files))
+    s = read_export(write_export(tmp_path, data))[0]
+    assert s.messages[0].text == (
+        "see\n\n[image]\n\n[attached: Doc]\n\n[attached: y.png]"
+        "\n\n[attached: no-uuid-1.png]\n\n[attached: no-uuid-2.png]"
+    )
+
+
+def test_zip_input_says_to_unzip_first(tmp_path):
+    path = tmp_path / "export.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("conversations.json", "[]")
+    with pytest.raises(ClaudeAiParseError) as info:
+        read_export(path)
+    assert "unzip the export first" in str(info.value) and info.value.location == "file"
+    assert "invalid JSON" not in str(info.value)
+    empty = tmp_path / "empty.zip"
+    with zipfile.ZipFile(empty, "w"):
+        pass
+    with pytest.raises(ClaudeAiParseError, match="unzip the export first"):
+        read_export(empty)
 
 
 @pytest.mark.parametrize(

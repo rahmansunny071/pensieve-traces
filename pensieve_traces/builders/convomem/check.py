@@ -1,9 +1,11 @@
 """Structure check for a generated ConvoMem dataset (``pensieve-traces check-convomem``).
 
 Checks the layout convomem-arena reads (``EVIDENCE_ROOT``, ``FILLER_ROOT``, ``CATEGORIES`` and
-their evidence counts; the top-level keys ``parse_evidence_file`` and ``parse_filler_file`` use).
-It does not check every key those parsers read (e.g. each message's ``speaker``). Its
-distinct-conversations rule is this repo's own, stricter than convomem-arena's
+their evidence counts; ``<N>_evidence`` folders without a leading zero) and the keys
+``parse_evidence_file`` and ``parse_filler_file`` read: ``evidence_items``, ``conversations``,
+each conversation's ``messages`` and each message's ``speaker`` and ``text``. It also mirrors
+convomem-arena's ``evidence_speaker_mismatch`` (an evidence's speaker must be a speaker of a
+message with its text). Its distinct-conversations rule is this repo's own, stricter than convomem-arena's
 ``check_structure`` (which compares the evidence count with the number of conversations marked
 ``containsEvidence``): here each evidence text must also be found in a different marked
 conversation. Content checks (answer grounding, duplicates, filler contamination by words) stay
@@ -27,7 +29,7 @@ from pensieve_traces.builders.convomem.items import CATEGORIES
 
 __all__ = ["Problem", "check_dataset", "summarize"]
 
-_COUNT_DIR = re.compile(r"(\d+)_evidence")
+_COUNT_DIR = re.compile(r"([0-9]+)_evidence")
 _FOLDER_TO_CATEGORY = {folder: cat for cat, (folder, _) in CATEGORIES.items()}
 
 
@@ -48,6 +50,9 @@ class Problem:
 def _load(path: Path, rel: str, problems: list[Problem]) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
+    except RecursionError:
+        problems.append(Problem(rel, None, "JSON nested too deeply"))
+        return None
     except (OSError, ValueError) as exc:  # UnicodeDecodeError is a ValueError
         reason = "not valid JSON" if isinstance(exc, ValueError) else f"unreadable: {exc.strerror}"
         problems.append(Problem(rel, None, reason))
@@ -64,6 +69,45 @@ def _message_texts(conv: dict[str, Any]) -> set[str]:
     if not isinstance(msgs, list):
         return set()
     return {m["text"] for m in msgs if isinstance(m, dict) and isinstance(m.get("text"), str)}
+
+
+def _check_conversations(rel: str, index: int, convs: list[Any], problems: list[Problem]) -> None:
+    """Report conversations convomem-arena's ``parse_conversation`` cannot read: not an object,
+    no ``messages`` list, or a message without string ``speaker`` and ``text``. One problem per
+    conversation (its first bad message); it names indexes, never message text."""
+    for ci, conv in enumerate(convs):
+        reason = None
+        if not isinstance(conv, dict):
+            reason = f"conversation {ci} is not an object"
+        elif not isinstance(conv.get("messages"), list):
+            reason = f"conversation {ci}: messages missing or not a list"
+        else:
+            for mi, m in enumerate(conv["messages"]):
+                if not isinstance(m, dict):
+                    reason = f"conversation {ci}: message {mi} is not an object"
+                else:
+                    missing = [k for k in ("speaker", "text") if not isinstance(m.get(k), str)]
+                    if missing:
+                        reason = f"conversation {ci}: message {mi} has no {' or '.join(missing)}"
+                if reason:
+                    break
+        if reason:
+            problems.append(Problem(rel, index, reason))
+
+
+def _speaker_mismatch(text: str, speaker: Any, convs: list[dict[str, Any]]) -> bool:
+    """True if ``text`` is a message but no message with that text has ``speaker``."""
+    if not isinstance(speaker, str):
+        return False
+    want = speaker.strip().lower()
+    hits = [
+        m.get("speaker")
+        for c in convs
+        if isinstance(c.get("messages"), list)
+        for m in c["messages"]
+        if isinstance(m, dict) and m.get("text") == text
+    ]
+    return bool(hits) and all(not isinstance(h, str) or h.strip().lower() != want for h in hits)
 
 
 def _distinct_assignment(candidates: list[set[int]]) -> bool:
@@ -112,6 +156,8 @@ def _check_item(
     convs = _conversations(raw)
     if not convs:
         bad("conversations missing or empty")
+    if isinstance(raw.get("conversations"), list):
+        _check_conversations(rel, index, raw["conversations"], problems)
     ev = raw.get("message_evidences")
     if not isinstance(ev, list):
         bad("message_evidences missing or not a list")
@@ -136,6 +182,8 @@ def _check_item(
         if not any(text in _message_texts(c) for c in convs):
             bad("evidence text is not a message of the item's conversations")
             found = False
+        elif _speaker_mismatch(text, e.get("speaker"), convs):
+            bad("evidence speaker differs from the conversation's")
     if found and texts:
         cands = [{i for i, c in enumerate(marked) if t in _message_texts(c)} for t in texts]
         if not _distinct_assignment(cands):
@@ -164,6 +212,11 @@ def check_dataset(path: str | Path) -> list[Problem]:
             rel_dir = f"{rel_cat}/{count_dir.name}"
             if m is None:
                 problems.append(Problem(rel_dir, None, "folder is not <N>_evidence"))
+                continue
+            if len(m.group(1)) > 1 and m.group(1).startswith("0"):
+                problems.append(
+                    Problem(rel_dir, None, "leading zero: convomem-arena reads only <N>_evidence")
+                )
                 continue
             count = int(m.group(1))
             allowed = CATEGORIES[category][1]
@@ -199,12 +252,15 @@ def check_dataset(path: str | Path) -> list[Problem]:
         if payload is None:
             continue
         try:
-            filler_ids = [
-                c.get("id") for it in payload["evidence_items"] for c in it["conversations"]
-            ]
-        except (KeyError, TypeError, AttributeError):
+            filler = [(i, it["conversations"]) for i, it in enumerate(payload["evidence_items"])]
+            if not all(isinstance(convs, list) for _, convs in filler):
+                raise TypeError
+        except (KeyError, TypeError):
             problems.append(Problem(rel, None, "not the filler layout"))
             continue
+        for i, convs in filler:
+            _check_conversations(rel, i, convs, problems)
+        filler_ids = [c.get("id") for _, convs in filler for c in convs if isinstance(c, dict)]
         clash = {i for i in filler_ids if isinstance(i, str) and i in used}
         if clash:
             problems.append(
@@ -227,7 +283,7 @@ def summarize(path: str | Path) -> dict[str, tuple[int, int]]:
             files += 1
             try:
                 items += len(json.loads(f.read_text(encoding="utf-8"))["evidence_items"])
-            except (OSError, ValueError, KeyError, TypeError):
+            except (OSError, ValueError, KeyError, TypeError, RecursionError):
                 pass
         out[cat_dir.name] = (files, items)
     return out

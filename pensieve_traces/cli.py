@@ -24,6 +24,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from pensieve_traces import upload as hub_upload
+from pensieve_traces._version import __version__
 from pensieve_traces.builders.convomem import (
     build_items,
     extract_candidates,
@@ -35,7 +36,12 @@ from pensieve_traces.builders.convomem import dataset as convomem_dataset
 from pensieve_traces.builders.convomem.extract import ExtractStats
 from pensieve_traces.builders.convomem.items import Stats
 from pensieve_traces.builders.convomem.topics import Topic, TopicsError, load_topics, match_topics
-from pensieve_traces.builders.llm import DEFAULT_BASE_URL, ChatClient, OpenAICompatibleClient
+from pensieve_traces.builders.llm import (
+    DEFAULT_BASE_URL,
+    LOCAL_HOSTS,
+    ChatClient,
+    OpenAICompatibleClient,
+)
 from pensieve_traces.model import Session
 from pensieve_traces.readers import claude_ai
 from pensieve_traces.readers.claude_ai import ClaudeAiParseError
@@ -46,7 +52,10 @@ from pensieve_traces.redact import (
     prepare_for_output,
 )
 from pensieve_traces.writers import convomem, sts
-from pensieve_traces.writers.convomem import sessions_to_conversations_with_ids
+from pensieve_traces.writers.convomem import (
+    DuplicateSessionIdError,
+    sessions_to_conversations_with_ids,
+)
 
 # Every writer has this signature; add one entry per ``--to`` target.
 Writer = Callable[..., None]
@@ -66,7 +75,7 @@ SOURCES = ("claude-code", "claude-ai")
 _EXPORT_FILE = "conversations.json"
 
 
-def load_sessions(input_path: Path, source: str | None = None) -> list[Session]:
+def load_sessions(input_path: str | Path, source: str | None = None) -> list[Session]:
     """Read one input (any supported source) into sessions; the single input-detection point.
 
     ``source`` is ``None`` (detect), ``"claude-code"`` or ``"claude-ai"``. Detection:
@@ -78,9 +87,22 @@ def load_sessions(input_path: Path, source: str | None = None) -> list[Session]:
 
     Raises :class:`CliError` if the path is missing, a directory is ambiguous (holds both) or
     holds neither, or ``source`` forces a layout the path lacks; reader parse errors
-    (:class:`ClaudeCodeParseError`, :class:`ClaudeAiParseError`) propagate. Prints nothing and
-    does no redaction.
+    (:class:`ClaudeCodeParseError`, :class:`ClaudeAiParseError`) propagate. A truncated last line
+    in a Claude Code session file is skipped; the reader's warning is printed to stderr in the
+    CLI's warning format. Does no redaction. ``input_path`` may be a ``str`` or a ``Path``.
     """
+    input_path = Path(input_path)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            sessions = _load_sessions(input_path, source)
+        finally:
+            for w in caught:
+                print(f"pensieve-traces: warning: {w.message}", file=sys.stderr)
+    return sessions
+
+
+def _load_sessions(input_path: Path, source: str | None = None) -> list[Session]:
     if source not in (None, *SOURCES):
         raise CliError(f"unknown source {source!r}; expected one of {', '.join(SOURCES)}")
     if input_path.is_dir():
@@ -122,12 +144,12 @@ def _check_out_dir(input_path: Path, out_dir: Path) -> None:
     if src.is_dir() and (out == src or out.is_relative_to(src)):
         raise CliError(
             f"--out {out_dir} is the input directory or inside it; "
-            "choose another directory so the original session files are not overwritten"
+            "choose another directory so the input files are not overwritten"
         )
     if src.is_file() and out == src.parent:
         raise CliError(
             f"--out {out_dir} is the directory of the input file; "
-            "choose another directory so the original session files are not overwritten"
+            "choose another directory so the input files are not overwritten"
         )
 
 
@@ -170,28 +192,100 @@ def _convert(args: argparse.Namespace) -> None:
     if args.to == CONVOMEM:
         _convert_convomem(args, input_path, sessions)
         return
+    out_dir = Path(args.out)
+    _check_out_dir(input_path, out_dir)
+    sessions = _drop_empty(sessions, include_sidechains=args.include_sidechains)
     for session in sessions:
         if not _SAFE_ID.fullmatch(session.id):
             raise CliError(f"session id {session.id!r} cannot be used as a file name")
-    out_dir = Path(args.out)
-    _check_out_dir(input_path, out_dir)
+    clashes = sorted({k for k, n in Counter(s.id.casefold() for s in sessions).items() if n > 1})
+    if clashes:
+        # Ids that differ only in case name one file on case-insensitive filesystems.
+        raise CliError(
+            f"session ids that differ only in case would overwrite each other: {', '.join(clashes)}"
+        )
+    _write_sts_all(args, sessions, out_dir)
+
+
+def _drop_empty(sessions: list[Session], *, include_sidechains: bool) -> list[Session]:
+    """Drop sessions with no message the STS writer would write, with one stderr note.
+
+    Such a session would become a header-only file that ``upload`` would push. Nothing is
+    deleted; the note gives the count and the ids (never message text).
+    """
+
+    def writable(s: Session) -> bool:
+        return any(include_sidechains or not m.is_sidechain for m in s.messages)
+
+    kept = [s for s in sessions if writable(s)]
+    if len(kept) < len(sessions):
+        skipped = [s.id for s in sessions if not writable(s)]
+        print(
+            f"pensieve-traces: note: skipped {len(skipped)} empty conversation(s) "
+            f"(no messages): {', '.join(skipped)}",
+            file=sys.stderr,
+        )
+    return kept
+
+
+def _part_path(out_dir: Path, session_id: str) -> Path:
+    """A not-yet-existing temporary name in ``out_dir`` (never a user's file)."""
+    n = 0
+    while True:
+        path = out_dir / f".{session_id}.jsonl.{n}.part"
+        if not path.exists():
+            return path
+        n += 1
+
+
+def _write_sts_all(args: argparse.Namespace, sessions: list[Session], out_dir: Path) -> None:
+    """Write every session, all or nothing.
+
+    Each session goes to a temporary ``.part`` file first; the final ``<id>.jsonl`` names are
+    only written (``os.replace``) once every session succeeded. On failure only the files this
+    run created are removed, so files already in ``out_dir`` are never deleted or replaced.
+    """
+    created_dir = not out_dir.exists()
     out_dir.mkdir(parents=True, exist_ok=True)
     writer = WRITERS[args.to]
-    for session in sessions:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
+    parts: list[tuple[Path, Path]] = []
+    seen: set[str] = set()
+    try:
+        for session in sessions:
+            part = _part_path(out_dir, session.id)
+            parts.append((part, out_dir / f"{session.id}.jsonl"))
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                try:
+                    writer(
+                        session,
+                        part,
+                        redact=not args.no_redact,
+                        include_sidechains=args.include_sidechains,
+                    )
+                except RedactionUnavailableError as exc:
+                    raise CliError(
+                        f"{exc}; or pass --no-redact to write unredacted output"
+                    ) from exc
+            for w in caught:
+                if (
+                    str(w.message) not in seen
+                ):  # e.g. the --no-redact warning: once, not per session
+                    seen.add(str(w.message))
+                    print(f"pensieve-traces: warning: {w.message}", file=sys.stderr)
+        for part, final in parts:
+            os.replace(part, final)
+    except BaseException:
+        for part, _ in parts:
+            part.unlink(missing_ok=True)
+        if created_dir:
             try:
-                writer(
-                    session,
-                    out_dir / f"{session.id}.jsonl",
-                    redact=not args.no_redact,
-                    include_sidechains=args.include_sidechains,
-                )
-            except RedactionUnavailableError as exc:
-                raise CliError(f"{exc}; or pass --no-redact to write unredacted output") from exc
-        for w in caught:
-            print(f"pensieve-traces: warning: {w.message}", file=sys.stderr)
-        print(out_dir / f"{session.id}.jsonl")
+                out_dir.rmdir()  # only if empty: never removes anything else
+            except OSError:
+                pass
+        raise
+    for _, final in parts:
+        print(final)
 
 
 def _check_convomem(args: argparse.Namespace) -> None:
@@ -268,9 +362,6 @@ def _upload(args: argparse.Namespace) -> None:
     print(f"uploaded {len(files)} file(s) to {args.repo}")
 
 
-_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
-
-
 def make_client(model: str, base_url: str, api_key_env: str | None) -> ChatClient:
     """Build the model client for ``build convomem``. Tests replace this function."""
     return OpenAICompatibleClient(model, base_url, api_key_env)
@@ -288,7 +379,7 @@ def _check_endpoint(base_url: str, allow_remote: bool) -> tuple[str, bool]:
         raise CliError("--base-url must be an http(s) URL with a host")
     if parts.username is not None or parts.password is not None:
         raise CliError("--base-url must not contain credentials; use --api-key-env for a key")
-    local = host in _LOCAL_HOSTS
+    local = host in LOCAL_HOSTS
     if not local and not allow_remote:
         raise CliError(
             f"--base-url host {host!r} is not localhost, 127.0.0.1 or [::1]; text from your "
@@ -312,7 +403,7 @@ def _check_dataset_paths(inputs: list[Path], out_dir: Path, cache_dir: Path) -> 
             ):
                 raise CliError(
                     f"{label} {path} is an input or inside one; choose another directory so "
-                    "the original session files are not overwritten"
+                    "the input files are not overwritten"
                 )
     if cache == out or cache.is_relative_to(out) or out.is_relative_to(cache):
         raise CliError("the cache directory and --out must not contain each other")
@@ -440,6 +531,7 @@ def _build_convomem(args: argparse.Namespace) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pensieve-traces")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     conv = sub.add_parser("convert", help="convert session traces to a shareable format")
     conv.add_argument(
@@ -536,7 +628,13 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         args.func(args)
-    except (CliError, ClaudeCodeParseError, ClaudeAiParseError, OSError) as exc:
+    except (
+        CliError,
+        ClaudeCodeParseError,
+        ClaudeAiParseError,
+        DuplicateSessionIdError,
+        OSError,
+    ) as exc:
         print(f"pensieve-traces: error: {exc}", file=sys.stderr)
         return 1
     return 0

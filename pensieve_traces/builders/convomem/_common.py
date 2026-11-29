@@ -61,7 +61,7 @@ def _last_list_in(text: str) -> list[Any] | None:
             continue
         try:
             value, end = decoder.raw_decode(text, i)
-        except ValueError:
+        except (ValueError, RecursionError):
             failures += 1
             i += 1
             continue
@@ -80,10 +80,11 @@ def parse_reply(reply: str) -> list[Any]:
     * a reply that is JSON is accepted as a list, or as an object whose only value is a list;
       any other JSON raises ``TypeError``;
     * a reply that is not JSON, because the model wrapped it in prose, yields the *last* JSON list
-      (or one-list object) found inside it, including one in a fenced code block. If there is none,
-      the original ``json.JSONDecodeError`` (a ``ValueError``) is raised.
+      of objects (or one-list object) found inside it, including one in a fenced code block. If
+      there is none, the original ``json.JSONDecodeError`` (a ``ValueError``) is raised.
 
-    Pure-JSON replies parse exactly as before.
+    A reply nested too deeply to parse is a ``ValueError``. Pure-JSON replies parse exactly as
+    before.
     """
     text = strip_think(reply)
     fence = _FENCE.match(text)
@@ -91,6 +92,8 @@ def parse_reply(reply: str) -> list[Any]:
         text = fence.group(1).strip()
     try:
         data = json.loads(text)
+    except RecursionError as exc:  # a crafted, deeply nested reply
+        raise ValueError("reply is nested too deeply") from exc
     except ValueError:
         found = _last_list_in(text)
         if found is None:
@@ -123,7 +126,7 @@ def cache_path(cache_dir: Path, messages: list[dict[str, str]], model: str) -> P
 def cache_read(path: Path) -> list[Any] | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # unreadable, corrupt or deeply nested: a miss
         return None
     if isinstance(data, dict) and data.get("version") == CACHE_FORMAT_VERSION:
         reply = data.get("reply")

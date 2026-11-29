@@ -10,6 +10,7 @@ import pytest
 
 from pensieve_traces import Message, RedactionUnavailableError, Session, ToolCall
 from pensieve_traces.readers.claude_code import read_project
+from pensieve_traces.writers import convomem as convomem_writer
 from pensieve_traces.writers.convomem import (
     CONVERSATIONS_FILE,
     MESSAGE_IDS_FILE,
@@ -181,6 +182,51 @@ def test_existing_target_refused_nothing_written(tmp_path: Path, existing: str) 
     assert len(list(tmp_path.iterdir())) == 1
 
 
+def test_second_file_write_failure_leaves_no_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keep = tmp_path / "notes.txt"
+    keep.write_text("keep me")
+    real = convomem_writer._write_json
+    calls: list[Path] = []
+
+    def flaky(path: Path, data: object) -> None:
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real(path, data)
+
+    monkeypatch.setattr(convomem_writer, "_write_json", flaky)
+    with pytest.raises(OSError, match="disk full"):
+        write_conversations(sessions(), tmp_path, anonymizer=UpperAnonymizer())
+    assert len(calls) == 2
+    assert [p.name for p in tmp_path.iterdir()] == ["notes.txt"]
+    assert keep.read_text() == "keep me"
+
+
+def test_target_appearing_before_publish_is_kept_and_other_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids_path = tmp_path / MESSAGE_IDS_FILE
+    real = convomem_writer._write_json
+
+    def racing(path: Path, data: object) -> None:
+        real(path, data)
+        if path.name.startswith(f".{MESSAGE_IDS_FILE}"):
+            ids_path.write_text("theirs")  # the user's file shows up mid-run
+
+    monkeypatch.setattr(convomem_writer, "_write_json", racing)
+    with pytest.raises(FileExistsError):
+        write_conversations(sessions(), tmp_path, anonymizer=UpperAnonymizer())
+    assert [p.name for p in tmp_path.iterdir()] == [MESSAGE_IDS_FILE]
+    assert ids_path.read_text() == "theirs"
+
+
+def test_successful_write_leaves_no_part_files(tmp_path: Path) -> None:
+    write_conversations(sessions(), tmp_path, anonymizer=UpperAnonymizer())
+    assert sorted(p.name for p in tmp_path.iterdir()) == [CONVERSATIONS_FILE, MESSAGE_IDS_FILE]
+
+
 def test_redaction_unavailable_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -208,3 +254,27 @@ def test_real_teich_redacts_and_ids_unique(tmp_path: Path) -> None:
     assert "jdoe.private@corp-mail.io" not in text
     convs = json.loads(text)["evidence_items"][0]["conversations"]
     assert len({c["id"] for c in convs}) == 2
+
+
+def test_duplicate_session_ids_rejected(tmp_path: Path) -> None:
+    a, b = sessions()[0], sessions()[0]
+    for call in (
+        lambda: sessions_to_conversations_with_ids([a, b]),
+        lambda: sessions_to_conversations([a, b]),
+        lambda: write_conversations([a, b], tmp_path, redact=False),
+    ):
+        with pytest.raises(ValueError, match=f"duplicate session id.*{a.id!r}"):
+            call()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_duplicate_id_message_lists_at_most_three() -> None:
+    ss = [s for i in range(5) for s in (_named(f"s{i}"), _named(f"s{i}"))]
+    with pytest.raises(ValueError, match=r"'s0', 's1', 's2' \(and 2 more\)"):
+        sessions_to_conversations_with_ids(ss)
+
+
+def _named(sid: str) -> Session:
+    return Session(
+        id=sid, harness="claude_code", messages=[Message(id=f"{sid}-m", role="user", text="hi")]
+    )

@@ -115,3 +115,9 @@ def test_long_prose_full_of_brackets_stays_fast() -> None:
 def test_no_usable_list_raises_the_same_types_as_before(raw: str, exc: type) -> None:
     with pytest.raises(exc):
         parse_reply(raw)
+
+
+@pytest.mark.parametrize("raw", ["[" * 100_000, "Here: " + "[" * 100_000, '{"a":' * 100_000])
+def test_deeply_nested_replies_raise_value_error(raw: str) -> None:
+    with pytest.raises(ValueError):
+        parse_reply(raw)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import sys
@@ -126,6 +127,42 @@ def test_non_json_arguments_fall_back_to_text():
     session.messages[1].tool_calls[0].arguments = "not json jdoe"
     out = redact_session(session, StubAnonymizer())
     assert "jdoe" not in out.messages[1].tool_calls[0].arguments
+
+
+def _deep_args(secret: str, *, levels: int | None = None) -> str:
+    n = levels if levels is not None else sys.getrecursionlimit() * 5
+    return '{"a":' * n + json.dumps(secret) + "}" * n
+
+
+def test_deeply_nested_arguments_fall_back_to_text_and_stay_redacted():
+    secret = SECRETS["GH_TOKEN"]
+    raw = _deep_args(secret)
+    assert raw.count("{") > sys.getrecursionlimit()
+    out = _args_out(raw)
+    assert secret not in out
+    assert out != raw
+
+
+def test_deeply_nested_arguments_via_prepare_for_output():
+    secret = SECRETS["ANT_KEY"]
+    session = load_session()
+    session.messages[1].tool_calls[0].arguments = _deep_args(secret)
+    out = prepare_for_output(session, anonymizer=StubAnonymizer())
+    assert secret not in out.to_json()
+
+
+def test_deeply_nested_arguments_with_a_duplicate_key_do_not_leak():
+    secret = SECRETS["AWS_KEY"]
+    n = sys.getrecursionlimit() * 5
+    raw = '{"k": "' + secret + '", "k": ' + '{"a":' * n + '"x"' + "}" * n + "}"
+    assert secret not in _args_out(raw)
+
+
+def test_shallow_nesting_still_redacts_structurally():
+    secret = SECRETS["GH_TOKEN"]
+    out = _args_out(_deep_args(secret, levels=20))
+    assert secret not in out
+    json.loads(out)
 
 
 def _args_out(raw: str) -> str:
@@ -287,6 +324,13 @@ def test_real_teich_arguments(real_session):
     assert "7340192856" not in calls[2].arguments
 
 
+def test_real_teich_deeply_nested_arguments(real_session):
+    secret = SECRETS["GH_TOKEN"]
+    real_session.messages[1].tool_calls[0].arguments = _deep_args(secret)
+    out = redact_session(real_session)
+    assert secret not in out.to_json()
+
+
 def test_real_teich_placeholders_are_consistent(real_session):
     out = redact_session(real_session)
     email = real_session.metadata["contact"]
@@ -323,13 +367,18 @@ _TRAIL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._%+'-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9
 
 class FakeTeich:
     """Mimics teich 0.3.8: lower-cased address map, ``@example.com`` left alone, and no match
-    when the address is followed by a period (the bug the guard compensates for)."""
+    when the address is followed by a period, or sits in a whitespace-delimited segment with a
+    backslash (the bugs the guard compensates for)."""
 
     def __init__(self) -> None:
         self.map: dict[str, str] = {}
 
     def anonymize_text(self, text: str) -> str:
         def sub(m: re.Match[str]) -> str:
+            start = max(text.rfind(c, 0, m.start()) for c in " \t\r\n\"'<>")
+            ends = [i for i in (text.find(c, m.end()) for c in " \t\r\n\"'<>") if i >= 0]
+            if "\\" in text[start + 1 : min(ends) if ends else len(text)]:
+                return m[0]
             if text[m.end() : m.end() + 1] == "." and not text[m.end() + 1 : m.end() + 2].isalnum():
                 return m[0]
             addr = m[0].lower()
@@ -475,3 +524,254 @@ def test_value_keys_not_rewritten_without_an_email_period():
     s.metadata = {"password": "p", "nested": {"data": "d"}}
     redact_session(s, Spy())
     assert seen[0] == {"password": "p", "nested": {"data": "d"}}
+
+
+def test_fake_alone_misses_an_address_next_to_a_literal_escape_like_teich():
+    for text in (f"a\\n{ADDR}", f"{ADDR}\\n b", f"x\\t{ADDR}"):
+        assert FakeTeich().anonymize_text(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "mail {a}\\n",  # the issue's truncated-JSON shape
+        "a\\n{a}",
+        "a\\n{a}\\nb",
+        "x\\t{a} y",
+        "{a}\\t",
+        "a\\r\\n{a}",
+        "a\\\\n{a}",  # escaped backslash, then n
+        "a\\n{a}.",
+        "{a}.\\n",
+        "a\\n{a} b {a}",
+    ],
+)
+def test_email_next_to_a_literal_escape_is_redacted_and_escape_kept(text):
+    fake = FakeTeich()
+    out = redact_session(_session_with(text.format(a=ADDR)), fake).messages[0].text
+    assert ADDR not in out
+    assert out == text.format(a=fake.map[ADDR])  # one placeholder, everything else byte-identical
+
+
+def test_email_with_and_without_escape_share_one_placeholder():
+    fake = FakeTeich()
+    out = redact_session(_session_with(f"{ADDR} x", f"a\\n{ADDR}", f"{ADDR}\\n"), fake)
+    assert len(fake.map) == 1
+    assert out.messages[0].text.count(fake.map[ADDR]) == 3
+
+
+def test_text_without_such_an_email_is_unchanged_byte_for_byte():
+    fake = FakeTeich()
+    text = (
+        r"C:\new\tools\a.txt C:\temp\jdoe@host.invalid x\ny \t z "
+        r"password=P@ssw0rd.!x\n a@b\n"
+    )
+    out = redact_session(_session_with(text), fake).messages[0].text
+    assert out == text
+    assert fake.map == {}
+
+
+def test_escape_email_in_every_field_and_arguments():
+    fake = FakeTeich()
+    truncated = '{"command": "mail ' + ADDR + "\\n"
+    s = _session_with(f"t\\n{ADDR}")
+    s.title = f"title\\n{ADDR}"
+    s.messages[0].reasoning = f"r {ADDR}\\n"
+    s.metadata = {"k": [f"a\\t{ADDR}"], f"key\\n{ADDR}": "v"}
+    s.messages[0].metadata = {"m": f"{ADDR}\\n"}
+    s.messages[0].tool_calls = [
+        ToolCall(id="c1", name="Bash", arguments=truncated),
+        # valid JSON whose string value holds a literal backslash-n after json.loads
+        ToolCall(id="c2", name="Bash", arguments=json.dumps({"cmd": f"echo\\n{ADDR}"})),
+    ]
+    before = s.to_dict()
+    out = redact_session(s, fake)
+    assert s.to_dict() == before
+    assert ADDR not in out.to_json()
+    assert set(fake.map) == {ADDR}
+    assert out.messages[0].tool_calls[0].arguments == truncated.replace(ADDR, fake.map[ADDR])
+
+
+def test_real_teich_email_next_to_a_literal_escape():
+    pytest.importorskip("teich.anonymize")
+    from teich.anonymize import TraceAnonymizer
+
+    addr = "jdoe@vexlor-mail.invalid"
+    anon = TraceAnonymizer()
+    placeholder = anon.anonymize_text(addr)
+    assert placeholder != addr
+    truncated = '{"command": "mail ' + addr + "\\n"
+    for text in (f"a\\n{addr}", f"{addr}\\n", f"x\\t{addr}.", f"a\\r\\n{addr}\\nb"):
+        out = redact_session(_session_with(text), anon).messages[0].text
+        assert out == text.replace(addr, placeholder)
+    s = _session_with("plain")
+    s.messages[0].tool_calls = [ToolCall(id="c1", name="Bash", arguments=truncated)]
+    out = redact_session(s, anon)
+    assert out.messages[0].tool_calls[0].arguments == truncated.replace(addr, placeholder)
+    keep = r"C:\new\tools\a.txt and C:\temp\jdoe@host.invalid"
+    assert redact_session(_session_with(keep), anon).messages[0].text == keep
+
+
+def test_escape_then_address_dot_key_assignment_is_left_to_the_anonymizer():
+    # "addr.password=secret": the key reads as part of the domain; hiding it behind a placeholder
+    # would stop teich's assignment rules from seeing a sensitive key name.
+    fake = FakeTeich()
+    text = "x\\n" + ADDR + ".password=hunter2xyz"
+    out = redact_session(_session_with(text), fake).messages[0].text
+    assert out == text
+    assert fake.map == {}
+
+
+# -- metadata normalization (#25) -----------------------------------------------------------
+# teich recurses only into str, list and dict, so tuples, sets and non-JSON values in metadata
+# are normalized to JSON types first. Synthetic values only.
+
+NORM_EMAIL = "jdoe@vexlor-mail.io"
+
+
+def _norm_session(session_meta: dict[str, Any], message_meta: dict[str, Any]) -> Session:
+    s = load_session()
+    s.metadata = session_meta
+    s.messages = s.messages[:1]
+    s.messages[0].metadata = message_meta
+    return s
+
+
+def _norm_metadata() -> tuple[dict[str, Any], dict[str, Any]]:
+    import datetime
+
+    session_meta = {
+        "a": (NORM_EMAIL,),
+        "b": {"inner": ("x", (NORM_EMAIL, 1)), "keep": 3},
+        "c": {"sam.lee@vexlor-mail.io", NORM_EMAIL},
+        "d": frozenset({NORM_EMAIL}),
+        "e": datetime.datetime(2026, 1, 2, 3, 4, 5),
+        "f": f"contact {NORM_EMAIL}".encode(),
+        ("t", "k"): "tuple key",
+    }
+    message_meta = {"m": (NORM_EMAIL, [(NORM_EMAIL,)]), "n": {NORM_EMAIL}}
+    return session_meta, message_meta
+
+
+def test_normalize_stub_redacts_tuples_sets_and_non_json_values():
+    session_meta, message_meta = _norm_metadata()
+    s = _norm_session(session_meta, message_meta)
+    out = redact_session(s, StubAnonymizer())
+    dumped = out.to_json()
+    assert "jdoe" not in dumped
+    assert isinstance(out.metadata["a"], list) and len(out.metadata["a"]) == 1
+    assert out.metadata["b"]["keep"] == 3
+    assert isinstance(out.metadata["c"], list) and len(out.metadata["c"]) == 2
+    assert isinstance(out.metadata["d"], list)
+    assert out.metadata["e"] == "2026-01-02 03:04:05"
+    assert isinstance(out.metadata["f"], str)
+    assert all(isinstance(k, str) for k in out.metadata)
+    assert isinstance(out.messages[0].metadata["m"][1][0], list)
+    json.loads(dumped)  # everything is JSON typed now
+
+
+def test_normalize_does_not_mutate_the_input_session():
+    session_meta, message_meta = _norm_metadata()
+    s = _norm_session(session_meta, message_meta)
+    snapshot = copy.deepcopy((s.metadata, s.messages[0].metadata))
+    redact_session(s, StubAnonymizer())
+    assert s.metadata == snapshot[0]
+    assert s.messages[0].metadata == snapshot[1]
+    assert isinstance(s.metadata["a"], tuple)
+    assert isinstance(s.metadata["c"], set)
+    assert isinstance(s.messages[0].metadata["m"], tuple)
+
+
+def test_normalize_sets_are_sorted_lists_even_with_mixed_members():
+    out = redact_session(
+        _norm_session({"s": {3, 1, 2}, "mixed": {"b", 2, "a", None}}, {}), StubAnonymizer()
+    )
+    assert out.metadata["s"] == [1, 2, 3]
+    assert len(out.metadata["mixed"]) == 4
+    again = redact_session(_norm_session({"mixed": {None, "a", 2, "b"}}, {}), StubAnonymizer())
+    assert again.metadata["mixed"] == out.metadata["mixed"]
+
+
+def test_normalize_json_typed_metadata_gives_the_same_result_as_before():
+    meta = {
+        "contact": f"mail {NORM_EMAIL} now",
+        "n": [1, 2.5, True, None, {"deep": [f"jdoe {NORM_EMAIL}", {"k": "v"}]}],
+        3: "int key",
+    }
+    s = _norm_session(meta, {"x": [{"y": NORM_EMAIL}]})
+    spy = StubAnonymizer()
+    out = redact_session(s, spy)
+    assert spy.seen_values[0] == meta  # the anonymizer sees the equal, JSON-typed value
+    assert list(spy.seen_values[0]) == list(meta)  # key order kept
+    ref = StubAnonymizer()
+    expected = ref.anonymize_value(copy_of(meta))
+    assert out.metadata == expected
+    assert out.messages[0].metadata == StubAnonymizer().anonymize_value({"x": [{"y": NORM_EMAIL}]})
+
+
+def copy_of(value: Any) -> Any:
+    import copy
+
+    return copy.deepcopy(value)
+
+
+def test_normalize_key_collision_raises_instead_of_dropping_data():
+    class K:
+        def __str__(self) -> str:
+            return "dup"
+
+    s = _norm_session({"dup": "a", K(): "b"}, {})
+    with pytest.raises(ValueError, match="collide"):
+        redact_session(s, StubAnonymizer())
+
+
+def test_normalize_recursion_error_propagates_instead_of_returning_unredacted():
+    loop: list[Any] = [NORM_EMAIL]
+    loop.append(loop)
+    s = _norm_session({"loop": loop}, {})
+    with pytest.raises(RecursionError):
+        redact_session(s, StubAnonymizer())
+    deep: Any = NORM_EMAIL
+    for _ in range(sys.getrecursionlimit() * 2):
+        deep = (deep,)
+    with pytest.raises(RecursionError):
+        redact_session(_norm_session({}, {"deep": deep}), StubAnonymizer())
+
+
+def test_normalize_prepare_for_output_covers_tuples():
+    s = _norm_session({"a": (NORM_EMAIL,)}, {})
+    out = prepare_for_output(s, anonymizer=StubAnonymizer())
+    assert "jdoe" not in out.to_json()
+
+
+def test_real_teich_normalizes_tuples_sets_and_non_json_values(real_session):
+    session_meta, message_meta = _norm_metadata()
+    s = _norm_session(session_meta, message_meta)
+    snapshot = copy.deepcopy((s.metadata, s.messages[0].metadata))
+    out = redact_session(s)
+    dumped = out.to_json()
+    assert "vexlor-mail.io" not in dumped
+    assert "jdoe" not in dumped
+    assert isinstance(out.metadata["a"], list) and "@" in out.metadata["a"][0]
+    assert isinstance(out.metadata["c"], list) and len(out.metadata["c"]) == 2
+    assert isinstance(out.messages[0].metadata["m"], list)
+    assert s.metadata == snapshot[0] and s.messages[0].metadata == snapshot[1]
+
+
+def test_real_teich_json_typed_metadata_unchanged_by_normalization(real_session):
+    pytest.importorskip("teich.anonymize")
+    from teich.anonymize import TraceAnonymizer
+
+    meta = {"k": [f"mail {NORM_EMAIL}", {"n": 1, "ok": True}], "plain": "text"}
+    s = _norm_session(copy_of(meta), {})
+    out = redact_session(s)
+    ref = TraceAnonymizer()
+    # reference: the guard-free teich result for a value that has no trailing-period email
+    assert out.metadata == ref.anonymize_value(copy_of(meta))
+
+
+def test_real_teich_redacts_an_email_inside_a_tuple_key(real_session):
+    s = _norm_session({("t", NORM_EMAIL): "v"}, {})
+    out = redact_session(s)
+    assert "vexlor-mail.io" not in out.to_json()
+    assert list(s.metadata) == [("t", NORM_EMAIL)]
