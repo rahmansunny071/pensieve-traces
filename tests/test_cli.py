@@ -169,6 +169,20 @@ def test_truncated_last_line_warns_and_converts_the_folder(
     assert "s2.jsonl:2:" in err and "secret-tail" not in err
 
 
+def test_version_prints_the_installed_version(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as ei:
+        cli.main(["--version"])
+    assert ei.value.code == 0
+    out = capsys.readouterr().out
+    assert out == f"pensieve-traces {importlib.metadata.version('pensieve-traces')}\n"
+
+
+def test_subcommands_unchanged_by_version_flag(tmp_path: Path, fake_teich: None) -> None:
+    with pytest.raises(SystemExit) as ei:
+        cli.main(["convert"])
+    assert ei.value.code == 2
+
+
 def test_unknown_target_rejected(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as exc:
         run(str(SESSION), "--to", "nope", "--out", str(tmp_path))
