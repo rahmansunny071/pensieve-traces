@@ -47,6 +47,12 @@ Errors
     :func:`read_project`; only crafted input does this, e.g. a record whose uuid is literally
     ``x#0`` next to a multi-part record ``x``) also raises it, naming the later record's file
     and line in ``path``/``line`` and the earlier file and line in the reason.
+
+    The one exception is the last non-empty line of a file: if it is not valid JSON (a
+    session still being written, or a file cut short by a crash or a copy; also a cut inside a
+    multi-byte character), it is skipped with a :class:`UserWarning` that names the file and
+    line and never quotes the line. Invalid JSON on any earlier line still raises, and a last
+    line that parses but has the wrong shape still raises.
 """
 
 from __future__ import annotations
@@ -54,6 +60,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import warnings
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -114,6 +121,10 @@ def _join(parts: list[str]) -> str:
     return "\n\n".join(parts)
 
 
+class _TruncatedLine(ClaudeCodeParseError):
+    """A line that is not valid JSON; skipped only when it is the last non-empty line."""
+
+
 class _FileParser:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -132,14 +143,35 @@ class _FileParser:
         return ClaudeCodeParseError(self.path, self.line, reason)
 
     def parse(self) -> _ParsedFile:
+        bad_tail: _TruncatedLine | None = None
         with open(self.path, "rb") as fh:
             for self.line, raw in enumerate(fh, start=1):
                 try:
                     text = raw.decode("utf-8")
                 except UnicodeDecodeError as exc:
-                    raise self.fail(f"invalid UTF-8: {exc.reason}") from exc
-                if text.strip():
+                    text = None
+                    failure = _TruncatedLine(self.path, self.line, f"invalid UTF-8: {exc.reason}")
+                    failure.__cause__ = exc
+                if text is not None and not text.strip():
+                    continue
+                if bad_tail is not None:
+                    # Not the last line: the file is corrupt.
+                    raise ClaudeCodeParseError(
+                        bad_tail.path, bad_tail.line, bad_tail.reason
+                    ) from bad_tail.__cause__
+                if text is None:
+                    bad_tail = failure
+                    continue
+                try:
                     self._record(text)
+                except _TruncatedLine as exc:
+                    bad_tail = exc
+        if bad_tail is not None:
+            warnings.warn(
+                f"{self.path}:{bad_tail.line}: skipped the last line, which is not valid JSON "
+                "(a session still being written, or a truncated file)",
+                stacklevel=2,
+            )
         for msg, usage in self._pending:
             if msg.request_id is None:
                 msg.usage = usage  # no requestId: keeps its own record's usage
@@ -159,7 +191,7 @@ class _FileParser:
         try:
             rec = json.loads(raw)
         except (ValueError, RecursionError) as exc:
-            raise self.fail(f"invalid JSON: {exc}") from exc
+            raise _TruncatedLine(self.path, self.line, f"invalid JSON: {exc}") from exc
         if not isinstance(rec, dict):
             raise self.fail("line is not a JSON object")
         rtype = rec.get("type")
