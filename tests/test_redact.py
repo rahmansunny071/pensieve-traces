@@ -775,3 +775,207 @@ def test_real_teich_redacts_an_email_inside_a_tuple_key(real_session):
     out = redact_session(s)
     assert "vexlor-mail.io" not in out.to_json()
     assert list(s.metadata) == [("t", NORM_EMAIL)]
+
+
+# --- bare usernames learned from home paths (#23) ---
+
+
+class UserTeich:
+    """Mimics teich's username handling: a name is replaced only inside a home path, and is
+    numbered ``user1``, ``user2`` ... in the order learned (case-insensitive, as teich keys it)."""
+
+    _PATH = re.compile(
+        r"(?P<prefix>(?:[A-Za-z]:)?[\\/]+(?:home|Users)[\\/]+)(?P<name>[^\\/:\s\"'<>|]+)"
+    )
+    _SKIP = ("public", "shared", "default")
+
+    def __init__(self) -> None:
+        self.map: dict[str, str] = {}
+
+    def anonymize_text(self, text: str) -> str:
+        def sub(m: re.Match[str]) -> str:
+            name = m["name"].lower()
+            if name in self._SKIP:
+                return m[0]
+            return m["prefix"] + self.map.setdefault(name, f"user{len(self.map) + 1}")
+
+        return self._PATH.sub(sub, text)
+
+    def anonymize_value(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self.anonymize_text(value)
+        if isinstance(value, list):
+            return [self.anonymize_value(v) for v in value]
+        if isinstance(value, dict):
+            return {self.anonymize_text(k): self.anonymize_value(v) for k, v in value.items()}
+        return value
+
+
+def _user_session() -> Session:
+    s = _session_with("whoami: jdoe")
+    s.cwd = "/Users/jdoe/app"
+    s.git_branch = "jdoe/fix"
+    return s
+
+
+def test_user_fake_alone_keeps_the_bare_name_like_teich():
+    fake = UserTeich()
+    assert fake.anonymize_text("jdoe/fix") == "jdoe/fix"
+    assert fake.anonymize_text("/Users/jdoe/x") == "/Users/user1/x"
+
+
+def test_bare_username_replaced_in_branch_and_text_with_the_path_placeholder():
+    out = redact_session(_user_session(), UserTeich())
+    assert out.cwd == "/Users/user1/app"
+    assert out.git_branch == "user1/fix"
+    assert out.messages[0].text == "whoami: user1"
+
+
+def test_bare_username_is_whole_word_only():
+    s = _user_session()
+    s.messages[0].text = "jdoe jdoes jdoerr xjdoe jdoe_ 1jdoe (jdoe) jdoe/fix jdoe. JDoe"
+    out = redact_session(s, UserTeich()).messages[0].text
+    assert out == "user1 jdoes jdoerr xjdoe jdoe_ 1jdoe (user1) user1/fix user1. user1"
+
+
+def test_bare_username_in_every_field_and_arguments():
+    s = _user_session()
+    s.title = "fix for jdoe"
+    s.messages[0].reasoning = "jdoe asked"
+    s.metadata = {"owner": ["jdoe"], "jdoe": "v"}
+    s.messages[0].metadata = {"who": "jdoe"}
+    s.messages[0].tool_calls = [
+        ToolCall(id="c1", name="Bash", arguments=json.dumps({"cmd": "chown jdoe x"})),
+        ToolCall(id="c2", name="Bash", arguments='{"cmd": "echo jdoe\\n'),  # truncated JSON
+        ToolCall(id="c3", name="Bash", arguments="not json, ask jdoe"),
+    ]
+    before = s.to_dict()
+    out = redact_session(s, UserTeich())
+    assert s.to_dict() == before
+    assert "jdoe" not in out.to_json()
+    assert json.loads(out.messages[0].tool_calls[0].arguments) == {"cmd": "chown user1 x"}
+    assert out.messages[0].tool_calls[1].arguments == '{"cmd": "echo user1\\n'
+    assert out.messages[0].tool_calls[2].arguments == "not json, ask user1"
+    assert out.metadata == {"owner": ["user1"], "user1": "v"}
+
+
+def test_usernames_learned_from_paths_anywhere_in_the_session():
+    s = _session_with("see C:\\Users\\Sam.Lee\\proj and /home/ana-b/x, then ask Sam.Lee or ana-b")
+    s.messages[0].tool_calls = [
+        ToolCall(id="c1", name="Bash", arguments=json.dumps({"cmd": "ls /Users/kim_r/a; id kim_r"}))
+    ]
+    s.git_branch = "sam.lee/topic"
+    fake = UserTeich()
+    out = redact_session(s, fake)
+    assert set(fake.map) == {"sam.lee", "ana-b", "kim_r"}
+    p = fake.map
+    assert out.messages[0].text == (
+        f"see C:\\Users\\{p['sam.lee']}\\proj and /home/{p['ana-b']}/x, "
+        f"then ask {p['sam.lee']} or {p['ana-b']}"
+    )
+    assert json.loads(out.messages[0].tool_calls[0].arguments) == {
+        "cmd": f"ls /Users/{p['kim_r']}/a; id {p['kim_r']}"
+    }
+    assert out.git_branch == f"{p['sam.lee']}/topic"
+
+
+def test_bare_username_not_replaced_without_a_home_path_or_for_generic_and_short_names():
+    s = _session_with(
+        "jdoe root ubuntu al app and /home/root/x /home/ubuntu/y /home/al/z /home/app"
+    )
+    out = redact_session(s, UserTeich()).messages[0].text
+    assert out.startswith("jdoe root ubuntu al app and ")  # jdoe never seen in a home path
+    assert out.count("user") == 4  # the four home paths were still redacted by the anonymizer
+
+
+def test_names_the_anonymizer_skips_are_not_replaced():
+    s = _session_with("/Users/Public/x and Public and shared")
+    s.messages[0].text = "/Users/Public/x and Public and /Users/shared/z shared"
+    assert redact_session(s, UserTeich()).messages[0].text == s.messages[0].text
+
+
+def test_encoded_project_dir_name_teaches_the_username():
+    s = _session_with("dir -Users-jdoe-app and jdoe")
+
+    class Enc(UserTeich):
+        def anonymize_text(self, text: str) -> str:
+            return re.sub(
+                r"(-(?:Users|home)-)([A-Za-z0-9._]+)",
+                lambda m: m[1] + self.map.setdefault(m[2].lower(), f"user{len(self.map) + 1}"),
+                super().anonymize_text(text),
+            )
+
+    fake = Enc()
+    assert redact_session(s, fake).messages[0].text == "dir -Users-user1-app and user1"
+
+
+def test_one_placeholder_per_session_with_a_shared_anonymizer():
+    fake = UserTeich()
+    a = redact_session(_user_session(), fake)
+    b = _session_with("whoami: jdoe")
+    b.cwd = "/home/jdoe/other"
+    b = redact_session(b, fake)
+    assert a.git_branch == "user1/fix"
+    assert b.cwd == "/home/user1/other"
+    assert b.messages[0].text == "whoami: user1"
+
+
+def test_anonymizers_without_username_mapping_leave_bare_names_alone():
+    out = redact_session(_user_session(), FakeTeich())
+    assert out.git_branch == "jdoe/fix"
+    assert out.cwd == "/Users/jdoe/app"
+
+
+def test_real_teich_replaces_bare_usernames_with_the_path_placeholder():
+    pytest.importorskip("teich.anonymize")
+    from teich.anonymize import TraceAnonymizer
+
+    s = _user_session()
+    s.messages[0].tool_calls = [
+        ToolCall(id="c1", name="Bash", arguments=json.dumps({"cmd": "whoami # jdoe, not jdoes"}))
+    ]
+    s.messages[0].text = "whoami: jdoe\njdoerr jdoes"
+    anon = TraceAnonymizer()
+    placeholder = anon.anonymize_text("/Users/jdoe").rsplit("/", 1)[1]
+    assert re.fullmatch(r"user\d+", placeholder)
+    out = redact_session(s, anon)
+    assert out.cwd == f"/Users/{placeholder}/app"
+    assert out.git_branch == f"{placeholder}/fix"
+    assert out.messages[0].text == f"whoami: {placeholder}\njdoerr jdoes"
+    assert json.loads(out.messages[0].tool_calls[0].arguments) == {
+        "cmd": f"whoami # {placeholder}, not jdoes"
+    }
+
+
+def test_real_teich_generic_and_unseen_names_are_untouched():
+    pytest.importorskip("teich.anonymize")
+    s = _session_with("root ubuntu public jdoe")
+    s.cwd = "/home/ubuntu/work"
+    s.messages[0].text += " /Users/Public/x"
+    out = redact_session(s).messages[0].text
+    assert out.startswith("root ubuntu public jdoe")
+
+
+def test_username_learned_from_a_path_in_tuple_metadata():
+    s = _session_with("whoami: jdoe")
+    s.metadata = {"paths": ("/Users/jdoe/app",)}
+    assert redact_session(s, UserTeich()).messages[0].text == "whoami: user1"
+
+
+def test_bare_username_skips_non_ascii_and_placeholder_like_names_and_checks_key_collisions():
+    s = _session_with("jose josé user2 jdoe")
+    s.cwd = "/home/josé/x"
+    s.git_branch = "/home/user2/y"
+    out = redact_session(s, UserTeich())
+    assert out.messages[0].text == "jose josé user2 jdoe"  # jdoe never seen in a path
+
+    s = _session_with("x")
+    s.cwd = "/Users/jdoe/app"
+    s.metadata = {"jdoe": 1, "JDoe": 2}
+    with pytest.raises(ValueError, match="collide"):
+        redact_session(s, UserTeich())
+
+
+def test_long_slash_runs_without_a_home_path_are_not_scanned():
+    s = _session_with("/" * 50_000)
+    assert redact_session(s, FakeTeich()).messages[0].text == "/" * 50_000
