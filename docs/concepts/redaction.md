@@ -40,3 +40,7 @@ teich was tuned on coding sessions. Measured on `redact_session` (teich 0.3.8, t
 | money amount | no |
 
 Not covered: an address with `=` right before it and a literal escape next to it (`email=a@b.invalid\n`; teich's key=value rules apply instead); an address followed by a period and then a letter, digit, `-`, `_`, `%` or `+` with no space (`name@host.invalid.I will`, `.5`, `.2024`, `.-x`), which teich also misses. Phone and address matching depends on the surrounding phrasing (teich 0.3.8 replaces an address only after phrases like "I live at" or "address:"; "My address is …", "Send it to …" and "Deliver to …" are left as is). Redaction does not catch chat personal data in general: review claude.ai traces before sharing them. One privacy gap is known and still open: a username learned from a home path survives as a bare word in other fields ([#23](https://github.com/rahmansunny071/pensieve-traces/issues/23)); see [Limitations](../reference/limitations.md).
+
+## A local endpoint can still be remote
+
+`build convomem` sends redacted text to the model endpoint you give with `--base-url`. It refuses a host that is not `localhost`, `127.0.0.1` or `[::1]` unless you pass `--allow-remote-model`, but that check only looks at the host name. An adapter on `localhost` (for example an OpenAI-compatible server in front of a hosted chat service) can forward the text to a remote service, and the command cannot tell. Treat such an endpoint as remote: redaction is best-effort, so know where the text ends up.
