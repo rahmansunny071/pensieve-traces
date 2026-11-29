@@ -157,7 +157,7 @@ def test_deeply_nested_arguments_with_a_duplicate_key_do_not_leak():
     assert secret not in _args_out(raw)
 
 
-def test_nesting_just_below_the_limit_still_redacts_structurally():
+def test_shallow_nesting_still_redacts_structurally():
     secret = SECRETS["GH_TOKEN"]
     out = _args_out(_deep_args(secret, levels=20))
     assert secret not in out

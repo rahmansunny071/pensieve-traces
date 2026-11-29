@@ -18,7 +18,7 @@ raw = prepare_for_output(session, redact=False)  # explicit opt-out, emits a Use
 copy = redact_session(session)  # scrubbed deep copy, input untouched
 ```
 
-`build convomem` also redacts through `prepare_for_output`, once over all inputs, before any model call. Writers must obtain their session through `prepare_for_output`. It never falls back to unredacted output: without the extra it raises `RedactionUnavailableError`. Tool-call arguments are redacted as JSON when they parse; arguments that are not valid JSON, or are nested deeper than the interpreter's recursion limit, are redacted as plain text instead (no `RecursionError` escapes and no original text is returned). Ids, tool names, timestamps and usage are left as is. Redaction is pattern-based and best-effort, so review output before sharing.
+`build convomem` also redacts through `prepare_for_output`, once over all inputs, before any model call. Writers must obtain their session through `prepare_for_output`. It never falls back to unredacted output: without the extra it raises `RedactionUnavailableError`. Tool-call arguments are redacted as JSON when they parse; arguments that are not valid JSON, or are nested deeper than the interpreter's recursion limit, are redacted as plain text instead (no `RecursionError` escapes and no original text is returned; deep arguments get the text rules only, not the key-aware JSON rules). Ids, tool names, timestamps and usage are left as is. Redaction is pattern-based and best-effort, so review output before sharing.
 
 ## What redaction covers on chat content
 
