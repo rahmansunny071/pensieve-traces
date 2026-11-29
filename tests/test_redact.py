@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import sys
@@ -571,7 +572,7 @@ def test_normalize_stub_redacts_tuples_sets_and_non_json_values():
 def test_normalize_does_not_mutate_the_input_session():
     session_meta, message_meta = _norm_metadata()
     s = _norm_session(session_meta, message_meta)
-    snapshot = (dict(s.metadata), dict(s.messages[0].metadata))
+    snapshot = copy.deepcopy((s.metadata, s.messages[0].metadata))
     redact_session(s, StubAnonymizer())
     assert s.metadata == snapshot[0]
     assert s.messages[0].metadata == snapshot[1]
@@ -645,7 +646,7 @@ def test_normalize_prepare_for_output_covers_tuples():
 def test_real_teich_normalizes_tuples_sets_and_non_json_values(real_session):
     session_meta, message_meta = _norm_metadata()
     s = _norm_session(session_meta, message_meta)
-    snapshot = (dict(s.metadata), dict(s.messages[0].metadata))
+    snapshot = copy.deepcopy((s.metadata, s.messages[0].metadata))
     out = redact_session(s)
     dumped = out.to_json()
     assert "vexlor-mail.io" not in dumped
