@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 import shutil
 import sys
-import tomllib
 import types
 from pathlib import Path
 
@@ -72,7 +72,7 @@ def test_missing_teich_fails_cleanly(
     err = capsys.readouterr().err
     assert "pensieve-traces[redact]" in err and "--no-redact" in err
     assert "Traceback" not in err
-    assert list(out.iterdir()) == []
+    assert not out.exists()  # created by this run, so removed again on failure
 
 
 def test_no_redact_writes_raw_and_warns(
@@ -154,9 +154,74 @@ def test_unknown_target_rejected(tmp_path: Path) -> None:
 
 
 def test_script_entry_point_declared() -> None:
-    data = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())
-    assert data["project"]["scripts"]["pensieve-traces"] == "pensieve_traces.cli:main"
-    assert callable(cli.main)
+    eps = importlib.metadata.entry_points(group="console_scripts", name="pensieve-traces")
+    assert [ep.value for ep in eps] == ["pensieve_traces.cli:main"]
+    assert eps["pensieve-traces"].load() is cli.main
+
+
+def _three_sessions(tmp_path: Path, ids: tuple[str, ...] = ("a", "b", "c")) -> Path:
+    src = tmp_path / "in"
+    src.mkdir()
+    for sid in ids:
+        (src / f"{sid}.jsonl").write_text(SESSION.read_text().replace("sess-sts", sid))
+    return src
+
+
+def _fail_on_second(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = cli.WRITERS["sts"]
+    calls: list[str] = []
+
+    def flaky(session, path, **kwargs):
+        calls.append(session.id)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real(session, path, **kwargs)
+
+    monkeypatch.setitem(cli.WRITERS, "sts", flaky)
+
+
+def test_failure_midway_leaves_no_new_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    src = _three_sessions(tmp_path)
+    out = tmp_path / "out"
+    _fail_on_second(monkeypatch)
+    assert run(str(src), "--to", "sts", "--out", str(out), "--no-redact") == 1
+    assert "disk full" in capsys.readouterr().err
+    assert not out.exists()  # this run created it, so it is removed again
+
+
+def test_failure_midway_keeps_existing_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = _three_sessions(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "notes.txt").write_text("mine")
+    (out / "a.jsonl").write_text("old a")  # same name as a session of this run
+    (out / ".a.jsonl.0.part").write_text("not ours")
+    _fail_on_second(monkeypatch)
+    assert run(str(src), "--to", "sts", "--out", str(out), "--no-redact") == 1
+    assert sorted(p.name for p in out.iterdir()) == [".a.jsonl.0.part", "a.jsonl", "notes.txt"]
+    assert (out / "a.jsonl").read_text() == "old a"
+    assert (out / ".a.jsonl.0.part").read_text() == "not ours"
+    assert (out / "notes.txt").read_text() == "mine"
+
+
+def test_success_leaves_only_final_files(tmp_path: Path, fake_teich: None) -> None:
+    src = _three_sessions(tmp_path)
+    out = tmp_path / "out"
+    assert run(str(src), "--to", "sts", "--out", str(out)) == 0
+    assert sorted(p.name for p in out.iterdir()) == ["a.jsonl", "b.jsonl", "c.jsonl"]
+
+
+def test_case_colliding_ids_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    src = _three_sessions(tmp_path, ("abc", "ABC"))
+    out = tmp_path / "out"
+    assert run(str(src), "--to", "sts", "--out", str(out), "--no-redact") == 1
+    err = capsys.readouterr().err
+    assert "differ only in case" in err and err.count("\n") == 1
+    assert not out.exists()
 
 
 def test_real_teich_redacts(tmp_path: Path) -> None:
