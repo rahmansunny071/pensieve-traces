@@ -1284,6 +1284,7 @@
 <h1 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h1>
 <h2 id="unreleased">Unreleased<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <ul>
+<li>Docs: a "Built with amplifactory" note under the home page title and in the footer of every page, linking to the template repo (<code>docs/index.md</code>, <code>mkdocs.yml</code> <code>copyright</code>, <code>docs/stylesheets/extra.css</code>).</li>
 <li>ConvoMem builder, grading and personas (#95): every written item has <code>"grading": "rubric" | "exact"</code> (<code>EvidenceItem.grading</code>, defaulting to the category: <code>preferences</code> and <code>implicit_connections</code> are <code>rubric</code>, the rest <code>exact</code>), and the verification and judge prompts follow the item's grading, rubric first, as convomem-arena will read it (matching issue convomem-arena#33; until then the arena ignores the extra key); <code>write_dataset(..., persona="alex")</code> writes <code>alex.json</code> evidence and filler files instead of <code>me.json</code> (checked name, nothing written on a bad one; <code>manifest=None</code> skips the manifest so a second person can be added to the same folder); <code>build_items(..., categories=[...])</code> builds a subset of categories; <code>check-convomem</code> rejects a <code>grading</code> other than <code>rubric</code> or <code>exact</code>. No command line flag yet: <code>build convomem</code> still builds the one persona <code>me</code> with all six categories.</li>
 <li>Redaction replaces payment card numbers (13 to 19 digits, valid Luhn check), IBANs (valid mod-97 check) and an undashed SSN-style number after "SSN" or "social security number" with <code>redacted_card_N</code>, <code>redacted_iban_N</code> and <code>redacted_ssn_N</code>, one placeholder per number across fields and sessions that share an anonymizer, in every field and in tool-call arguments (<code>_ChatPiiGuard</code> in <code>redact.py</code>); no model is called and no dependency added. Names, health details and money amounts stay unredacted (<code>docs/concepts/redaction.md</code>); the <code>upload</code> warning, README-level docs and the pinned coverage test match (#66).</li>
 <li>Redaction replaces a username that teich learned from a home path wherever it stands alone in the session (<code>git_branch="jdoe/fix"</code> becomes <code>user1/fix</code>, <code>whoami</code> output too), with the placeholder used in the path, in <code>title</code>, <code>git_branch</code>, message text, reasoning, tool-call arguments and metadata; whole words only, case-insensitive; names under three characters, names with non-ASCII or other special characters, names that look like a placeholder and generic account names are skipped as bare words (<code>_BareUsernameGuard</code> in <code>redact.py</code>; the pre-scan and the replacement use only the public anonymizer interface); <code>docs/concepts/redaction.md</code> has a new "Usernames" section and the Limitations page no longer lists this gap (#23).</li>
@@ -1421,6 +1422,10 @@
   <div class="md-footer-meta md-typeset">
     <div class="md-footer-meta__inner md-grid">
       <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Built with <a href="https://github.com/rahmansunny071/amplifactory">amplifactory</a>, an agent factory template.
+    </div>
   
   
     Made with

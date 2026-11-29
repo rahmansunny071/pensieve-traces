@@ -1284,6 +1284,7 @@
 
 
 <h1 id="pensieve-traces">pensieve-traces<a class="headerlink" href="#pensieve-traces" title="Permanent link">&para;</a></h1>
+<p class="pt-built-with"><span class="twemoji"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 18v2h4v-2zm0-4v2h10v-2zm6 4v2h4v-2zm6-4v2h4v-2zm0 4v2h4v-2zM2 22V8l5 4V8l5 4V8l5 4 1-10h3l1 10v10z"/></svg></span> Built with <a href="https://github.com/rahmansunny071/amplifactory">amplifactory</a> · <a href="reference/factory/">How this repo is built</a></p>
 <p>Claude Code (and other agents) record every session as raw JSONL. Those files hold far more than the conversation: file-history backups, full API request blobs, cost state and UI flags, plus whatever secrets, paths and private code passed through the session. claude.ai chats can be exported as a data export (<code>conversations.json</code>). pensieve-traces reads both into one canonical session model, redacts them, and writes:</p>
 <table>
 <thead>
@@ -1402,6 +1403,10 @@
   <div class="md-footer-meta md-typeset">
     <div class="md-footer-meta__inner md-grid">
       <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Built with <a href="https://github.com/rahmansunny071/amplifactory">amplifactory</a>, an agent factory template.
+    </div>
   
   
     Made with
