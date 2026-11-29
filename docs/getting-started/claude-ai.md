@@ -13,7 +13,7 @@ pensieve-traces convert path/to/claude-export --to sts --out traces/
 pensieve-traces convert path/to/claude-export --to convomem-conversations --out convomem/
 ```
 
-Input is detected as for [Claude Code sessions](claude-code.md); `--from claude-ai` forces the claude.ai reader. Exports write one `<conversation uuid>.jsonl` per conversation with `harness: "claude.ai"` in the header; attachment text is left out. A claude.ai export gives one ConvoMem conversation per chat. The Hub's rendering of the `claude.ai` harness id is unverified (STS only lists `llama.app`).
+Unzip the downloaded export first: with `--from claude-ai`, passing the `.zip` itself is refused with an "unzip the export first" message. Input is detected as for [Claude Code sessions](claude-code.md); `--from claude-ai` forces the claude.ai reader. Exports write one `<conversation uuid>.jsonl` per conversation with `harness: "claude.ai"` in the header; attachment text is left out. A claude.ai export gives one ConvoMem conversation per chat. The Hub's rendering of the `claude.ai` harness id is unverified (STS only lists `llama.app`).
 
 `--out` equal to the export directory, inside it, or equal to the directory of a `conversations.json` input is refused, as for Claude Code input. What the reader keeps and drops is described under [Readers](../concepts/readers.md#reading-claudeai-exports).
 

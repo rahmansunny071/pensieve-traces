@@ -4,6 +4,7 @@
 
 - Licensed under MIT (new `LICENSE`); the ConvoMem prompt files adapted from Salesforce ConvoMem stay under Apache-2.0 with their headers. `NOTICE` states the split, `pyproject.toml` declares `license = "MIT AND Apache-2.0"` and ships `LICENSE`, `NOTICE` and the Apache-2.0 text as license files, and the README and docs home page have a License section.
 - Factory skills synced to amplifactory v0.17.0: the `factory` skill runs in GitHub Copilot as well as Claude Code (new "Models" section in `CLAUDE.md`), merge gates watch the PR head commit's run and retarget stacked PRs first, an opt-in Copilot merge hook (`merge_hook.py`), and the new opt-in `factory-ci` skill for a local CI runner pool.
+- claude.ai reader robustness: conversations without `parent_message_uuid` chain in file order, a message without `content` falls back to its top-level `text`, a file covered by an image/document block gets no second placeholder, a `.zip` input says to unzip the export first; writer-flow test asserts the writers' output (#58).
 
 ## 0.1.0 (2026-11-25)
 
