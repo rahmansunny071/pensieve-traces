@@ -1190,7 +1190,7 @@
 
 <h1 id="limitations">Limitations<a class="headerlink" href="#limitations" title="Permanent link">&para;</a></h1>
 <ul>
-<li><strong>Redaction is best-effort.</strong> It is pattern-based and misses names, health details, money amounts, card numbers, IBANs and undashed SSN-style numbers in chats, and some addresses and phone numbers. See the <a href="../../concepts/redaction/#what-redaction-covers-on-chat-content">measured coverage</a>.</li>
+<li><strong>Redaction is best-effort.</strong> It is pattern-based and misses names, health details, money amounts and bank account numbers in chats, and some addresses and phone numbers. It replaces dashed SSN-style numbers, card numbers and IBANs with a valid checksum, and an undashed SSN-style number after "SSN". See the <a href="../../concepts/redaction/#what-redaction-covers-on-chat-content">measured coverage</a>.</li>
 <li><strong>A <code>localhost</code> model endpoint may still be remote.</strong> <code>build convomem</code> only checks the host of <code>--base-url</code>; an adapter on <code>localhost</code> can forward your (redacted) text to a hosted service. See <a href="../../concepts/redaction/#a-local-endpoint-can-still-be-remote">Redaction and privacy</a>.</li>
 <li><strong>Email followed by a period and then text</strong> with no space (<code>name@host.invalid.I will</code>) is not covered.</li>
 <li><strong>The Hub's rendering of the <code>claude.ai</code> harness id is unverified</strong> (STS only lists <code>llama.app</code>).</li>
