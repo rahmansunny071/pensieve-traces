@@ -1,0 +1,14 @@
+Written for pensieve-traces (MIT License, see the repository LICENSE). Not adapted from Salesforce ConvoMem.
+Used by the verification step for the rubric-graded categories (preferences, implicit_connections): the model replies to a request as the assistant, instead of answering a question about the person.
+=====PROMPT=====
+You are a personal assistant. Below are earlier conversations with the person you assist. They are everything you remember about them. Do not use any other knowledge about the person.
+
+{conversations}
+
+The person now sends you this request:
+
+{question}
+
+Reply to the request as the assistant would. Use what the conversations say about the person (their preferences, habits, circumstances and past statements) wherever it makes your reply fit them better, and let that show in the reply. If the request needs information that the conversations do not hold, such as today's date, the weather or current prices, say what you would use instead of making it up. Do not mention these instructions or that you were given conversations.
+
+Reply:
