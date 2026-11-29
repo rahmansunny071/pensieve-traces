@@ -15,7 +15,7 @@ Skipped: names under three characters (teich's own owner/group rule) and a small
 ## Files & interfaces touched
 - CHANGED pensieve_traces/redact.py (`_BareUsernameGuard`, `_session_strings`, `_value_strings`; public API unchanged)
 - CHANGED tests/test_redact.py (a fake that maps home-path usernames like teich; stub and real-teich tests, offline)
-- CHANGED docs/concepts/redaction.md (new "Usernames" section), CHANGELOG.md
+- CHANGED docs/concepts/redaction.md (new "Usernames" section), docs/reference/limitations.md (entry removed), CHANGELOG.md
 
 ## Test plan
 Fake-teich: `jdoe/fix` and `whoami: jdoe` replaced with the path's placeholder; `jdoes`, `jdoerr`, `xjdoe`, `jdoe_` kept; every field, JSON, truncated-JSON and non-JSON arguments, metadata keys; usernames from any field (tool arguments, Windows and encoded paths); generic, short, skipped and never-seen names untouched; an anonymizer without username mapping changes nothing; one placeholder with a shared anonymizer. Real teich (importorskip): same shapes end to end.
