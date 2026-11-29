@@ -5,7 +5,7 @@ description: "What pensieve-traces does not do or cannot verify."
 
 # Limitations
 
-- **Redaction is best-effort.** It is pattern-based and misses names, health details, money amounts, card numbers, IBANs and undashed SSN-style numbers in chats, and some addresses and phone numbers. See the [measured coverage](../concepts/redaction.md#what-redaction-covers-on-chat-content).
+- **Redaction is best-effort.** It is pattern-based and misses names, health details, money amounts and bank account numbers in chats, and some addresses and phone numbers. It replaces dashed SSN-style numbers, card numbers and IBANs with a valid checksum, and an undashed SSN-style number after "SSN". See the [measured coverage](../concepts/redaction.md#what-redaction-covers-on-chat-content).
 - **Open privacy gaps.** These are known and not fixed yet; do not share output assuming they are covered. Each entry goes away when its issue is fixed.
     - **A username learned from a home path stays elsewhere** ([#23](https://github.com/rahmansunny071/pensieve-traces/issues/23)). Redaction replaces the path (`/home/jdoe/app`), but the bare word `jdoe` survives in other fields, such as a branch name (`jdoe/fix-login`) or the output of `whoami`.
 - **Email followed by a period and then text** with no space (`name@host.invalid.I will`) is not covered.

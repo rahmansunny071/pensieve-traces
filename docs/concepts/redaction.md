@@ -22,7 +22,7 @@ copy = redact_session(session)  # scrubbed deep copy, input untouched
 
 ## What redaction covers on chat content
 
-teich was tuned on coding sessions. Measured on `redact_session` (teich 0.3.8, the version `uv.lock` pins, plus a small pre-pass that also replaces an email address directly followed by a period, or next to a literal backslash-`n`, `r` or `t` escape) on a synthetic claude.ai-style chat (`tests/fixtures/redact/chat_pii_session.json`), pinned by `tests/test_redact_chat_coverage.py` so a teich upgrade that changes coverage shows up as a test change:
+teich was tuned on coding sessions. Measured on `redact_session` (teich 0.3.8, the version `uv.lock` pins, plus small pre-passes that also replace card numbers, IBANs and SSN-style numbers (below) and an email address directly followed by a period, or next to a literal backslash-`n`, `r` or `t` escape) on a synthetic claude.ai-style chat (`tests/fixtures/redact/chat_pii_session.json`), pinned by `tests/test_redact_chat_coverage.py` so a teich upgrade that changes coverage shows up as a test change:
 
 | Kind | Replaced |
 |---|---|
@@ -30,13 +30,15 @@ teich was tuned on coding sessions. Measured on `redact_session` (teich 0.3.8, t
 | dashed SSN-style number (`987-65-4320`) | yes |
 | street address after "I live at" | yes |
 | 10-digit phone after a phrase like "Call me at" | yes |
-| undashed SSN-style number (`My SSN is 987654320.`) | no |
+| undashed SSN-style number after "SSN" or "social security number" (`My SSN is 987654320.`) | yes |
 | street address after other phrasing ("Send it to 42 Maple Lane, Springfield.") | no |
 | 7-digit phone after other phrasing ("My phone is 555-0143") | no |
-| IBAN | no |
-| card number | no |
+| IBAN with a valid mod-97 check | yes |
+| card number (13 to 19 digits, valid Luhn check) | yes |
 | person name | no |
 | health detail | no |
 | money amount | no |
+
+Card numbers, IBANs and undashed SSN-style numbers are replaced by pensieve-traces' own checks before teich runs (`redacted_card_1`, `redacted_iban_1`, `redacted_ssn_1`; the same number gets the same placeholder everywhere, also across sessions that share one anonymizer). A card number needs 13 to 19 digits (spaces or dashes between groups allowed), a leading 2 to 6 and a valid Luhn check, and an IBAN a valid mod-97 check, so a mistyped number or an ordinary long number such as a timestamp is kept. A nine-digit number counts as an SSN only right after "SSN" or "social security number". Names, health details and money amounts need a model or a human; no deterministic rule is shipped for them, so review claude.ai traces before sharing them.
 
 Not covered: an address with `=` right before it and a literal escape next to it (`email=a@b.invalid\n`; teich's key=value rules apply instead); an address followed by a period and then a letter, digit, `-`, `_`, `%` or `+` with no space (`name@host.invalid.I will`, `.5`, `.2024`, `.-x`), which teich also misses. Phone and address matching depends on the surrounding phrasing (teich 0.3.8 replaces an address only after phrases like "I live at" or "address:"; "My address is …", "Send it to …" and "Deliver to …" are left as is). Redaction does not catch chat personal data in general: review claude.ai traces before sharing them. One privacy gap is known and still open: a username learned from a home path survives as a bare word in other fields ([#23](https://github.com/rahmansunny071/pensieve-traces/issues/23)); see [Limitations](../reference/limitations.md).

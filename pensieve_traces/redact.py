@@ -18,6 +18,7 @@ import copy
 import json
 import re
 import warnings
+import weakref
 from pathlib import PurePosixPath
 from typing import Any, Protocol
 
@@ -137,6 +138,109 @@ class _EmailPeriodGuard:
         return self._inner.anonymize_value(self._walk(value))
 
 
+# Chat personal data that teich 0.3.8 misses and that a checksum or a trigger word identifies without
+# a model: payment card numbers (Luhn), IBANs (mod 97) and an undashed SSN-style number after "SSN"
+# or "social security number". Names, health details, money amounts, and addresses and phone numbers
+# outside teich's trigger phrases need a model or a human and stay out of scope (#66).
+_CARD = re.compile(
+    r"(?<![\w.])(?:[2-6]\d{3}(?:[ -]?\d{4}){2}[ -]?\d{1,7}|3[47]\d{2}[ -]\d{6}[ -]\d{5})(?!\w|\.\d)"
+)
+_IBAN = re.compile(r"(?<![\w.])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?!\w)")
+_SSN_UNDASHED = re.compile(
+    r"(\b(?:SSN|social security(?: number)?)\b[^0-9\n]{0,20}?)(?<![\w-])(\d{9})(?![\w-]|\.\d)",
+    re.IGNORECASE,
+)
+
+
+def _luhn_ok(digits: str) -> bool:
+    total = 0
+    for i, ch in enumerate(reversed(digits)):
+        n = int(ch)
+        if i % 2:
+            n *= 2
+            if n > 9:
+                n -= 9
+        total += n
+    return total % 10 == 0
+
+
+def _iban_ok(value: str) -> bool:
+    compact = value.replace(" ", "")
+    if not 15 <= len(compact) <= 34:
+        return False
+    rearranged = compact[4:] + compact[:4]
+    return int("".join(str(int(c, 36)) for c in rearranged)) % 97 == 1
+
+
+class _PiiNumbers:
+    """One placeholder per number (``redacted_card_1``), kept for the life of the anonymizer."""
+
+    def __init__(self) -> None:
+        self._seen: dict[tuple[str, str], str] = {}
+
+    def placeholder(self, kind: str, value: str) -> str:
+        key = (kind, re.sub(r"[ -]", "", value).upper())
+        if key not in self._seen:
+            self._seen[key] = f"redacted_{kind}_{sum(k == kind for k, _ in self._seen) + 1}"
+        return self._seen[key]
+
+
+_PII_NUMBERS: weakref.WeakKeyDictionary[Any, _PiiNumbers] = weakref.WeakKeyDictionary()
+
+
+class _ChatPiiGuard:
+    """Wraps an anonymizer so card numbers, IBANs and an undashed SSN after "SSN" are redacted too.
+
+    A card number needs 13 to 19 digits (spaces or dashes allowed between groups), a leading digit
+    2 to 6 and a valid Luhn check, so most other long numbers are kept; an IBAN needs a valid
+    mod-97 check. The same number gets the same placeholder across the session and, with a shared
+    anonymizer, across sessions. Everything else is passed to the wrapped anonymizer unchanged.
+    """
+
+    def __init__(self, inner: Anonymizer, owner: Any) -> None:
+        self._inner = inner
+        try:  # numbering lives as long as the injected or default anonymizer, ``owner``
+            self._numbers = _PII_NUMBERS.setdefault(owner, _PiiNumbers())
+        except TypeError:  # not weak-referenceable: placeholders are kept per call instead
+            self._numbers = _PiiNumbers()
+
+    def _card(self, m: re.Match[str]) -> str:
+        digits = re.sub(r"[ -]", "", m[0])
+        if not (13 <= len(digits) <= 19) or not _luhn_ok(digits):
+            return m[0]
+        return self._numbers.placeholder("card", m[0])
+
+    def _iban(self, m: re.Match[str]) -> str:
+        return self._numbers.placeholder("iban", m[0]) if _iban_ok(m[0]) else m[0]
+
+    def _ssn(self, m: re.Match[str]) -> str:
+        return m[1] + self._numbers.placeholder("ssn", m[2])
+
+    def _pre(self, text: str) -> str:
+        if len(text) < 9:
+            return text
+        text = _IBAN.sub(self._iban, text)
+        text = _CARD.sub(self._card, text)
+        return _SSN_UNDASHED.sub(self._ssn, text)
+
+    def _walk(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self._pre(value)
+        if isinstance(value, list):
+            return [self._walk(v) for v in value]
+        if isinstance(value, dict):
+            return {
+                (self._pre(k) if isinstance(k, str) else k): self._walk(v) for k, v in value.items()
+            }
+        return value
+
+    def anonymize_text(self, text: str) -> str:
+        return self._inner.anonymize_text(self._pre(text))
+
+    def anonymize_value(self, value: Any) -> Any:
+        return self._inner.anonymize_value(self._walk(value))
+
+
 class _DuplicateKeyError(ValueError):
     pass
 
@@ -148,7 +252,7 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return dict(pairs)
 
 
-def _redact_arguments(anonymizer: Anonymizer | _EmailPeriodGuard, arguments: str) -> str:
+def _redact_arguments(anonymizer: Anonymizer | _ChatPiiGuard, arguments: str) -> str:
     try:
         return _redact_arguments_structured(anonymizer, arguments)
     except RecursionError:
@@ -158,7 +262,7 @@ def _redact_arguments(anonymizer: Anonymizer | _EmailPeriodGuard, arguments: str
         return anonymizer.anonymize_text(arguments)
 
 
-def _redact_arguments_structured(anonymizer: Anonymizer | _EmailPeriodGuard, arguments: str) -> str:
+def _redact_arguments_structured(anonymizer: Anonymizer | _ChatPiiGuard, arguments: str) -> str:
     if not arguments:
         return arguments
     try:
@@ -243,7 +347,8 @@ def redact_session(session: Session, anonymizer: Anonymizer | None = None) -> Se
 
     Raises :class:`RedactionUnavailableError` if teich is needed but not installed.
     """
-    anon = _EmailPeriodGuard(anonymizer if anonymizer is not None else _default_anonymizer())
+    base = anonymizer if anonymizer is not None else _default_anonymizer()
+    anon = _ChatPiiGuard(_EmailPeriodGuard(base), base)
     out = copy.deepcopy(session)
 
     original_cwd = session.cwd
