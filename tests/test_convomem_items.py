@@ -416,6 +416,12 @@ def test_verification_is_on_by_default_and_judge_must_say_right() -> None:
         ("<think>x</think>\nright.", True),
         ("maybe", False),
         ("", False),
+        ("Answer: RIGHT", True),
+        ("**Verdict**: RIGHT", True),
+        ("Final answer: right.", True),
+        ("Verdict: WRONG", False),
+        ("The answer is RIGHT", False),
+        ("Answer: not RIGHT", False),
     ):
         client = all_categories_router(groups=[{"indices": [0]}], **{JUDGE: verdict})
         items, _ = run([cand(a, "user_fact", [0])], [a, b, f], client)
@@ -433,6 +439,60 @@ def test_verification_answers_from_the_evidence_conversations_only() -> None:
         and "rent went up" not in prompt
         and "Conversation 2" not in prompt
     )
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"question": "What is the name of the dog I adopted?", "answer": "Biscuit"},
+        (
+            'Here is the question:\n{"question": "What is the name of the dog I adopted?", '
+            '"answer": "Biscuit"}\nHope that helps.'
+        ),
+        '```json\n{"question": "What is the name of the dog I adopted?", "answer": "Biscuit"}\n```',
+    ],
+)
+def test_wording_accepts_a_bare_object_reply(reply) -> None:
+    a, b, f = world()
+    client = all_categories_router(groups=[{"indices": [0]}], **{TASKS["user_facts"]: reply})
+    items, st = run([cand(a, "user_fact", [0])], [a, b, f], client)
+    assert [i.answer for i in of(items, "user_facts")] == ["Biscuit"]
+    assert st.dropped_bad_json == 0
+
+
+def test_wording_still_drops_an_object_without_question_and_answer() -> None:
+    a, b, f = world()
+    reply = {"question": "What is the name of the dog I adopted?"}
+    client = all_categories_router(groups=[{"indices": [0]}], **{TASKS["user_facts"]: reply})
+    items, st = run([cand(a, "user_fact", [0])], [a, b, f], client)
+    assert of(items, "user_facts") == [] and st.dropped_bad_json == 1
+
+
+def test_group_prompts_show_the_speaker_and_statement_they_promise() -> None:
+    a, b, f = world()
+    client = all_categories_router()
+    run([cand(a, "user_fact", [0], statement="has a beagle")], [a, b, f], client)
+    group_prompt = client.with_needle(GROUPS["user_facts"])[0]
+    assert "[0] (User) has a beagle" in group_prompt and "who said it" in group_prompt
+    for name in ITEM_PROMPT_FILES:
+        if name.startswith("group_"):
+            assert "message it comes from" not in _load(name), name
+
+
+@pytest.mark.parametrize(
+    "category,kind,pos",
+    [("user_facts", "user_fact", [1]), ("assistant_facts", "assistant_fact", [0])],
+)
+def test_evidence_must_be_said_by_the_speaker_the_category_expects(category, kind, pos) -> None:
+    a, b, f = world()
+    client = all_categories_router(groups={category: [{"indices": [0]}]})
+    items, st = run([cand(a, kind, pos)], [a, b, f], client)
+    assert of(items, category) == [] and st.dropped_wrong_speaker == 1
+    assert not client.with_needle(TASKS[category])  # dropped before any wording call
+    ok_pos = [0] if category == "user_facts" else [1]
+    client = all_categories_router(groups={category: [{"indices": [0]}]})
+    items, st = run([cand(a, kind, ok_pos)], [a, b, f], client)
+    assert len(of(items, category)) == 1 and st.dropped_wrong_speaker == 0
 
 
 def test_abstention_passes_when_the_model_abstains() -> None:

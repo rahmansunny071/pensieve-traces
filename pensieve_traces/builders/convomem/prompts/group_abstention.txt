@@ -10,7 +10,7 @@ Modified by pensieve-traces: rewritten to group facts found in existing conversa
 =====PROMPT=====
 You are helping build a memory benchmark about one real person, "the user". Below are numbered
 facts that were found in existing conversations between the user and an AI assistant. Each fact
-shows its statement and the message it comes from. Do not invent anything.
+shows who said it (User or Assistant) and its statement. Do not invent anything.
 
 Select facts that are related to each other and to a topic about which a plausible question could be asked, but where the specific detail the question asks for was never given in any of them. A group is one to three related facts. Later a question will be written that these facts cannot answer.
 

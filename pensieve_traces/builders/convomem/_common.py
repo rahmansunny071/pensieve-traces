@@ -105,6 +105,37 @@ def parse_reply(reply: str) -> list[Any]:
     return found
 
 
+def parse_object_reply(reply: str, keys: set[str]) -> dict[str, Any] | None:
+    """A JSON object that has all of ``keys``: the whole reply, or the last such object in it.
+
+    For steps whose reply is one object where the shared :func:`parse_reply` expects a list. Same
+    cleaning as ``parse_reply`` (leading ``<think>``, one whole-reply fence); ``None`` if the reply
+    holds no such object.
+    """
+    text = strip_think(reply)
+    fence = _FENCE.match(text)
+    if fence:
+        text = fence.group(1).strip()
+    decoder = json.JSONDecoder()
+    found: dict[str, Any] | None = None
+    failures = 0
+    i = 0
+    while i < len(text) and failures < _MAX_SCAN_FAILURES:
+        if text[i] != "{":
+            i += 1
+            continue
+        try:
+            value, end = decoder.raw_decode(text, i)
+        except (ValueError, RecursionError):
+            failures += 1
+            i += 1
+            continue
+        if isinstance(value, dict) and keys <= value.keys():
+            found = value
+        i = end
+    return found
+
+
 def open_cache_dir(cache_dir: str | os.PathLike[str] | None) -> Path | None:
     """Create the cache directory if needed; ``NotADirectoryError`` if the path is a file."""
     if cache_dir is None:
