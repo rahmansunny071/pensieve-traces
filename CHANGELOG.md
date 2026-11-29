@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `convert --to convomem-conversations` and `write_conversations` write the output pair all or nothing: both files go to temporary `.part` names first and only get their final names once both were written, so a failure on the second file leaves no `conversations.json` behind and an existing file is never removed or replaced. A `--force` flag stays out of scope (existing outputs are still refused) (#41).
 - ConvoMem extraction hardening: a deeply nested model reply or a directory at a cache-entry path now fails one window instead of aborting `extract_candidates`; a repeated session id raises `DuplicateSessionIdError` (a `ValueError`) from `extract_candidates` and `sessions_to_conversations_with_ids`, and `convert` reports it without a traceback (#59, #41).
 - Claude Code reader rejects negative `message.usage` token counts with a `ClaudeCodeParseError` carrying the file path and line; `Usage` itself is unchanged (#19).
 - Claude Code reader: a message-id collision between files of one session (crafted input such as a record uuid `x#0` next to a multi-part record `x`) raises `ClaudeCodeParseError` naming both files and lines, instead of a bare `ValueError` from `Session` (#18).
