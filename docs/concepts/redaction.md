@@ -26,7 +26,7 @@ teich replaces a username inside a home path (`/Users/jdoe/app` becomes `/Users/
 
 - Whole words only, case-insensitive: `jdoes` and `jdoerr` stay as they are, `JDoe` is replaced.
 - A name is replaced only if it appeared in a home path of the same session. A bare name that never shows up in a path cannot be learned, and a name seen in another session of the same dataset is not carried over.
-- Names shorter than three characters and generic account names (`root`, `ubuntu`, `app`, `dev`, `user` and a few more) are not replaced as bare words: they name a role, not a person, and replacing them would damage ordinary text. Their paths are still redacted by teich.
+- Names shorter than three characters, names with characters other than ASCII letters, digits, `.`, `_` and `-` (`josé`), names that look like a placeholder (`user2`) and generic account names (`root`, `ubuntu`, `app`, `dev`, `user` and a few more) are not replaced as bare words (generic names name a role, not a person, and replacing them would damage ordinary text). Their paths are still redacted by teich.
 
 ## What redaction covers on chat content
 

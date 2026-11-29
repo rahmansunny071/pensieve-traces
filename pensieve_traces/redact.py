@@ -194,7 +194,8 @@ class _BareUsernameGuard:
 
     def learn(self, strings: Iterable[str]) -> None:
         for text in strings:
-            if not text or ("/" not in text and "\\" not in text and "-" not in text):
+            lowered = text.lower()  # teich runs its home-path rules only for these words too
+            if "home" not in lowered and "users" not in lowered:
                 continue
             for m in _HOME_PATH.finditer(text):
                 prefix = m["prefix"] or m["eprefix"]
@@ -217,7 +218,11 @@ class _BareUsernameGuard:
 
     @staticmethod
     def _wanted(key: str) -> bool:
-        return bool(_USERNAME_CHARS.fullmatch(key)) and key not in _GENERIC_USERNAMES
+        return (
+            bool(_USERNAME_CHARS.fullmatch(key))
+            and key not in _GENERIC_USERNAMES
+            and not _PLACEHOLDER.fullmatch(key)  # a name that looks like a placeholder is ambiguous
+        )
 
     def _post(self, text: str) -> str:
         if self._pattern is None:
@@ -230,10 +235,13 @@ class _BareUsernameGuard:
         if isinstance(value, list):
             return [self._walk(v) for v in value]
         if isinstance(value, dict):
-            return {
+            walked = {
                 (self._post(k) if isinstance(k, str) else k): self._walk(v)
                 for k, v in value.items()
             }
+            if len(walked) != len(value):  # two keys became one: never drop a value silently
+                raise ValueError("metadata keys collide after username redaction")
+            return walked
         return value
 
     def anonymize_text(self, text: str) -> str:
@@ -356,6 +364,9 @@ def redact_session(session: Session, anonymizer: Anonymizer | None = None) -> Se
     Redacts ``cwd`` (first), ``project``, ``title``, ``git_branch``, message text (tool results
     included), ``reasoning``, tool-call arguments and ``metadata`` values. Ids, ``ToolCall.name``,
     ``harness``, ``model``, timestamps, usage, roles and boolean flags are left as they are.
+
+    A username that teich learns from a home path anywhere in this session is also replaced where it
+    stands alone (:class:`_BareUsernameGuard`); names are not carried from one session to the next.
 
     Text goes through :class:`_EmailPeriodGuard` first, so an email followed directly by a period,
     or next to a literal ``\\n``, ``\\r`` or ``\\t`` escape (which teich 0.3.8 misses), is replaced

@@ -960,3 +960,22 @@ def test_username_learned_from_a_path_in_tuple_metadata():
     s = _session_with("whoami: jdoe")
     s.metadata = {"paths": ("/Users/jdoe/app",)}
     assert redact_session(s, UserTeich()).messages[0].text == "whoami: user1"
+
+
+def test_bare_username_skips_non_ascii_and_placeholder_like_names_and_checks_key_collisions():
+    s = _session_with("jose josé user2 jdoe")
+    s.cwd = "/home/josé/x"
+    s.git_branch = "/home/user2/y"
+    out = redact_session(s, UserTeich())
+    assert out.messages[0].text == "jose josé user2 jdoe"  # jdoe never seen in a path
+
+    s = _session_with("x")
+    s.cwd = "/Users/jdoe/app"
+    s.metadata = {"jdoe": 1, "JDoe": 2}
+    with pytest.raises(ValueError, match="collide"):
+        redact_session(s, UserTeich())
+
+
+def test_long_slash_runs_without_a_home_path_are_not_scanned():
+    s = _session_with("/" * 50_000)
+    assert redact_session(s, FakeTeich()).messages[0].text == "/" * 50_000
