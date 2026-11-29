@@ -34,6 +34,10 @@ pi (later)  ─┘            timestamp, role, text,      ├─ ConvoMem conver
 - [Redaction and privacy](concepts/redaction.md): what is replaced and what is not.
 - [CLI reference](reference/cli.md) and [Python API](reference/python-api.md).
 
+## License
+
+pensieve-traces is MIT-licensed, except the ConvoMem builder's prompt files (`pensieve_traces/builders/convomem/prompts/`), which are adapted from [Salesforce ConvoMem](https://github.com/SalesforceAIResearch/ConvoMem) and stay under the Apache License 2.0. The repository's [`LICENSE`](https://github.com/rahmansunny071/pensieve-traces/blob/main/LICENSE) and [`NOTICE`](https://github.com/rahmansunny071/pensieve-traces/blob/main/NOTICE) have the details.
+
 ---
 
 Created by **[Sajjadur Rahman](https://sajjadur.net/)** · [rahmansunny071@gmail.com](mailto:rahmansunny071@gmail.com)

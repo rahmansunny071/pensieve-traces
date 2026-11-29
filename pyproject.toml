@@ -3,6 +3,12 @@ name = "pensieve-traces"
 version = "0.1.0"
 description = "Turn coding-agent session traces (Claude Code first) into Hugging Face STS traces, OpenRouter Broadcast traces and ConvoMem-style memory datasets."
 readme = "README.md"
+license = "MIT AND Apache-2.0"
+license-files = [
+    "LICENSE",
+    "NOTICE",
+    "pensieve_traces/builders/convomem/prompts/LICENSE-Apache-2.0.txt",
+]
 authors = [{ name = "Sajjadur Rahman", email = "rahmansunny071@gmail.com" }]
 requires-python = ">=3.11"
 dependencies = []
