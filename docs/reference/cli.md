@@ -89,7 +89,8 @@ options:
   --api-key-env API_KEY_ENV
                         name of the environment variable holding the API key
   --allow-remote-model  allow a --base-url that is not localhost (your text is
-                        sent there)
+                        sent there). Only the host is checked: a localhost
+                        adapter can forward your text to a remote service
   --topics TOPICS       JSON file mapping topic names to id/project/title
                         matchers
   --cache-dir CACHE_DIR
