@@ -23,7 +23,7 @@ Step 1. Decide whether the rubric is supported. Each requirement in it must foll
 
 Step 2. If the rubric is supported, decide whether the reply meets it. Judge what the reply does, not its wording. A reply that applies what the evidence says and avoids what the rubric rules out meets the rubric, even when it adds other accurate, relevant suggestions.
 
-Answer with one word:
+Work through both steps silently, then reply with only one word, no explanation:
 UNSUPPORTED if the rubric asks for something the evidence does not support.
 RIGHT if the rubric is supported and the reply meets it.
 WRONG if the rubric is supported and the reply does not meet it.
