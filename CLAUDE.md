@@ -92,6 +92,12 @@ changing lint rules, the ruff pin, or skipping tests.
   in the writer's module docstring:
   - STS: https://huggingface.co/docs/hub/main/en/session-traces-format
   - Agent traces on the Hub: https://huggingface.co/docs/hub/main/en/agent-traces
+- Every issue an agent files or refines (lanes, stubs, `improvement` issues, doc todos, lessons) has
+  `### Background / problem`, `### What to fix` and `### Acceptance criteria` sections with real
+  content: why it's needed with the evidence, what should be true when it's done, and checkable
+  criteria (`.claude/skills/factory/references/issue-format.md`). Check with
+  `python3 .claude/skills/factory/scripts/lanes.py spec-check`; refine an issue that fails before
+  planning it.
 - Every code change ships its docs in the same PR: new docs for new behaviour,
   and updates to any doc it makes wrong or stale (README, CHANGELOG,
   docstrings, `.factory/designs/`). Docs that disagree with the PR's code break
