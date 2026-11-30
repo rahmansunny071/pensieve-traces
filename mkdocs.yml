@@ -86,6 +86,7 @@ nav:
           - Redaction and privacy: concepts/redaction.md
           - Output formats: concepts/output-formats.md
   - Guides:
+      - "Worked example: claude.ai chats to ConvoMem": guides/worked-example.md
       - Uploading to the Hub: guides/uploading.md
       - Checking a ConvoMem dataset: guides/checking-convomem.md
       - Topics: guides/topics.md

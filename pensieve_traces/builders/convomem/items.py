@@ -487,7 +487,7 @@ def _link_earlier_values(run: _Run, candidates: list[Candidate], chunk: int) -> 
     orders ship with FedEx") is usually tagged ``user_fact``, and only the later message ("now UPS,
     replacing FedEx") is a ``changing_value``. For each subject with a single value, one model call
     (``link_changing.txt``) is shown up to ``chunk`` user facts from other conversations that come
-    before it and picks the one that states an earlier, different value of that subject. Code
+    before it, each with its message text and picks the one that states an earlier, different value of that subject. Code
     checks the index, the timestamp order and that the value differs; the picked fact is returned as
     a new ``changing_value`` candidate with the same messages, and the original then counts as
     replaced, so it is never evidence in another category."""
@@ -502,17 +502,25 @@ def _link_earlier_values(run: _Run, candidates: list[Candidate], chunk: int) -> 
         if len(group) != 1 or _first_time(group[0]) is None:
             continue
         latest = group[0]
-        earlier = [
-            c
-            for c in candidates
-            if c.kind == "user_fact"
-            and c.conversation_id != latest.conversation_id
-            and _first_time(c) is not None
-            and _first_time(c) < _first_time(latest)
-        ][-chunk:]
+        earlier = sorted(
+            (
+                c
+                for c in candidates
+                if c.kind == "user_fact"
+                and c.conversation_id != latest.conversation_id
+                and _first_time(c) is not None
+                and _first_time(c) < _first_time(latest)
+            ),
+            key=_first_time,
+        )[-chunk:]
         if not earlier:
             continue
-        facts = "\n".join(f"[{i}] {c.statement}" for i, c in enumerate(earlier))
+        # The message text too: extraction merges facts drawn from the same message and keeps only
+        # the first statement, so the statement alone can hide the old value.
+        facts = "\n".join(
+            f"[{i}] {c.statement}\n    Message: " + " / ".join(c.texts)
+            for i, c in enumerate(earlier)
+        )
         prompt = _fill(
             template,
             subject=latest.subject or "",

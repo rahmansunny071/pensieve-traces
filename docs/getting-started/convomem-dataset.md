@@ -5,6 +5,9 @@ description: "Generate a ConvoMem-style memory dataset about you from Claude Cod
 
 # Build a ConvoMem dataset
 
+!!! tip "Try it on a small example first"
+    The [worked example](../guides/worked-example.md) builds a dataset from four synthetic claude.ai chats that ship with the repo, in about 10 minutes, and then evaluates a model on it with convomem-arena.
+
 `pensieve-traces build convomem` turns Claude Code sessions and claude.ai chats, together, into a [ConvoMem](https://huggingface.co/datasets/Salesforce/ConvoMem)-style memory dataset about you (one persona, `me`): a model finds facts in your conversations and writes questions and answers across ConvoMem's six categories, and code checks that the evidence is verbatim.
 
 ```bash

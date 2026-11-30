@@ -1,0 +1,302 @@
+[
+ {
+  "uuid": "c1",
+  "name": "Canvas supplier and CRM budget",
+  "created_at": "2026-08-04T10:00:00Z",
+  "updated_at": "2026-08-04T10:00:00Z",
+  "account": {
+   "uuid": "synthetic-account"
+  },
+  "chat_messages": [
+   {
+    "uuid": "c1-m0",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "Quick update for Aether Pets: I've found a new, reliable canvas supplier called Sustainable Textiles Co. for our dog beds."
+     }
+    ],
+    "sender": "human",
+    "created_at": "2026-08-04T10:00:00.000000Z",
+    "updated_at": "2026-08-04T10:00:00.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "00000000-0000-4000-8000-000000000000"
+   },
+   {
+    "uuid": "c1-m1",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "That's great news. Do you want me to draft a short onboarding email to them covering lead times and minimum order quantities?"
+     }
+    ],
+    "sender": "assistant",
+    "created_at": "2026-08-04T10:00:01.000000Z",
+    "updated_at": "2026-08-04T10:00:01.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "c1-m0"
+   },
+   {
+    "uuid": "c1-m2",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "Later. First, I'm shopping for a CRM. I've decided my maximum budget for a CRM is $150 per month."
+     }
+    ],
+    "sender": "human",
+    "created_at": "2026-08-04T10:00:02.000000Z",
+    "updated_at": "2026-08-04T10:00:02.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "c1-m1"
+   },
+   {
+    "uuid": "c1-m3",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "Got it, $150 per month as the ceiling. At that price, HubSpot Starter, Zoho CRM Standard and Pipedrive Essential all fit for a small team."
+     }
+    ],
+    "sender": "assistant",
+    "created_at": "2026-08-04T10:00:03.000000Z",
+    "updated_at": "2026-08-04T10:00:03.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "c1-m2"
+   }
+  ]
+ },
+ {
+  "uuid": "c2",
+  "name": "Shipping policy for bulk orders",
+  "created_at": "2026-08-20T14:00:00Z",
+  "updated_at": "2026-08-20T14:00:00Z",
+  "account": {
+   "uuid": "synthetic-account"
+  },
+  "chat_messages": [
+   {
+    "uuid": "c2-m0",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "Can you draft a reply to the Paws & Claws Pet Boutique? They're asking about shipping for their 20-bed order. Tell them that for all orders over 15 lbs we ship with FedEx, that's our standard bulk policy."
+     }
+    ],
+    "sender": "human",
+    "created_at": "2026-08-20T14:00:00.000000Z",
+    "updated_at": "2026-08-20T14:00:00.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "00000000-0000-4000-8000-000000000000"
+   },
+   {
+    "uuid": "c2-m1",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "Here's a draft: \"Thanks for your order of 20 beds! For all orders over 15 lbs we ship with FedEx as our standard bulk policy. You'll get tracking as soon as it leaves our workshop.\""
+     }
+    ],
+    "sender": "assistant",
+    "created_at": "2026-08-20T14:00:01.000000Z",
+    "updated_at": "2026-08-20T14:00:01.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "c2-m0"
+   },
+   {
+    "uuid": "c2-m2",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "Perfect, send-ready. Also, for my own sanity, I need tools that are all about raw functionality and reliability. I don't care about a flashy UI, just simple and effective."
+     }
+    ],
+    "sender": "human",
+    "created_at": "2026-08-20T14:00:02.000000Z",
+    "updated_at": "2026-08-20T14:00:02.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "c2-m1"
+   },
+   {
+    "uuid": "c2-m3",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "Understood: function and reliability over polish. I'll keep that in mind for any tool suggestions."
+     }
+    ],
+    "sender": "assistant",
+    "created_at": "2026-08-20T14:00:03.000000Z",
+    "updated_at": "2026-08-20T14:00:03.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "c2-m2"
+   }
+  ]
+ },
+ {
+  "uuid": "c3",
+  "name": "Newsletter A/B test",
+  "created_at": "2026-09-10T09:30:00Z",
+  "updated_at": "2026-09-10T09:30:00Z",
+  "account": {
+   "uuid": "synthetic-account"
+  },
+  "chat_messages": [
+   {
+    "uuid": "c3-m0",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "Our newsletter open rates are flat. What should I test?"
+     }
+    ],
+    "sender": "human",
+    "created_at": "2026-09-10T09:30:00.000000Z",
+    "updated_at": "2026-09-10T09:30:00.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "00000000-0000-4000-8000-000000000000"
+   },
+   {
+    "uuid": "c3-m1",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "I recommend an A/B test that compares a story-based subject line, like how a rescue beagle wrecked every bed but ours, with a discount-based one, like 15% off this week. Run each on half the list for two sends."
+     }
+    ],
+    "sender": "assistant",
+    "created_at": "2026-09-10T09:30:01.000000Z",
+    "updated_at": "2026-09-10T09:30:01.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "c3-m0"
+   },
+   {
+    "uuid": "c3-m2",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "Nice. Sustainability is a huge part of our brand, we only use sustainable canvas and stuffing from recycled plastics. Can the story angle lean on that?"
+     }
+    ],
+    "sender": "human",
+    "created_at": "2026-09-10T09:30:02.000000Z",
+    "updated_at": "2026-09-10T09:30:02.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "c3-m1"
+   },
+   {
+    "uuid": "c3-m3",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "Absolutely. A subject like 'The bed made from 40 recycled bottles' keeps the story format and puts sustainability up front."
+     }
+    ],
+    "sender": "assistant",
+    "created_at": "2026-09-10T09:30:03.000000Z",
+    "updated_at": "2026-09-10T09:30:03.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "c3-m2"
+   }
+  ]
+ },
+ {
+  "uuid": "c4",
+  "name": "Shipping carrier change",
+  "created_at": "2026-10-02T16:00:00Z",
+  "updated_at": "2026-10-02T16:00:00Z",
+  "account": {
+   "uuid": "synthetic-account"
+  },
+  "chat_messages": [
+   {
+    "uuid": "c4-m0",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "Logistics update I need to remember: I just finalized a new shipping contract to lower costs. From now on, all bulk orders, anything over 15 lbs, ship with UPS Ground. This replaces our old FedEx arrangement."
+     }
+    ],
+    "sender": "human",
+    "created_at": "2026-10-02T16:00:00.000000Z",
+    "updated_at": "2026-10-02T16:00:00.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "00000000-0000-4000-8000-000000000000"
+   },
+   {
+    "uuid": "c4-m1",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "Noted: bulk orders over 15 lbs now go UPS Ground instead of FedEx. Want me to update the customer-facing shipping FAQ?"
+     }
+    ],
+    "sender": "assistant",
+    "created_at": "2026-10-02T16:00:01.000000Z",
+    "updated_at": "2026-10-02T16:00:01.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "c4-m0"
+   },
+   {
+    "uuid": "c4-m2",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "Yes please, keep it to two sentences."
+     }
+    ],
+    "sender": "human",
+    "created_at": "2026-10-02T16:00:02.000000Z",
+    "updated_at": "2026-10-02T16:00:02.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "c4-m1"
+   },
+   {
+    "uuid": "c4-m3",
+    "text": "",
+    "content": [
+     {
+      "type": "text",
+      "text": "\"Orders over 15 lbs ship via UPS Ground. Smaller orders ship via USPS Priority Mail.\""
+     }
+    ],
+    "sender": "assistant",
+    "created_at": "2026-10-02T16:00:03.000000Z",
+    "updated_at": "2026-10-02T16:00:03.000000Z",
+    "attachments": [],
+    "files": [],
+    "parent_message_uuid": "c4-m2"
+   }
+  ]
+ }
+]

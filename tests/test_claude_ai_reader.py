@@ -349,3 +349,14 @@ def test_directory_without_conversations_file(tmp_path):
 def test_directory_form_copy_is_equal(tmp_path):
     shutil.copytree(FIX, tmp_path / "x")
     assert read_export(tmp_path / "x") == read_export(FIX)
+
+
+def test_worked_example_chats_read_as_four_alternating_conversations():
+    """docs/guides/worked-example.md builds from this file; keep it a valid export."""
+    path = Path(__file__).parents[1] / "examples" / "claude-ai-sanity" / "conversations.json"
+    sessions = read_export(path)
+    assert [s.id for s in sessions] == ["c1", "c2", "c3", "c4"]
+    for s in sessions:
+        assert s.harness == HARNESS and len(s.messages) == 4
+        assert [m.role for m in s.messages] == [Role.USER, Role.ASSISTANT] * 2
+        assert all(m.text for m in s.messages)
