@@ -21,7 +21,12 @@ from pensieve_traces.builders.convomem._text import content_words, specifics
 from pensieve_traces.builders.convomem.items import ITEM_PROMPT_FILES, PROMPT_DELIMITER, _load
 from pensieve_traces.builders.llm import ModelClientError
 
-_ORIGINAL_PROMPTS = {"verify_respond.txt", "judge_rubric_evidence.txt", "check_stale.txt"}
+_ORIGINAL_PROMPTS = {
+    "verify_respond.txt",
+    "judge_rubric_evidence.txt",
+    "check_stale.txt",
+    "link_changing.txt",
+}
 _PROMPT_DIR = resources.files("pensieve_traces.builders.convomem") / "prompts"
 GROUP = "Propose groups of facts"
 GROUPS = {
@@ -971,7 +976,7 @@ def test_candidates_of_one_kind_do_not_leak_into_other_pools() -> None:
 
 
 def test_prompt_files_have_header_and_known_placeholders() -> None:
-    assert set(item_prompt_hashes()) == set(ITEM_PROMPT_FILES) and len(ITEM_PROMPT_FILES) == 19
+    assert set(item_prompt_hashes()) == set(ITEM_PROMPT_FILES) and len(ITEM_PROMPT_FILES) == 20
     for name in ITEM_PROMPT_FILES:
         raw = (_PROMPT_DIR / name).read_text(encoding="utf-8")
         assert PROMPT_DELIMITER in raw
@@ -1116,3 +1121,83 @@ def test_changing_answer_with_formatted_number_matches_the_value() -> None:
         items, st = run(cands, [a, b, f], client, verify=False)
         assert len(of(items, "changing_facts")) == kept, answer
         assert st.dropped_answer_mismatch == 1 - kept
+
+
+# ---- #138: assistant facts cited with the user's question; earlier values tagged user_fact ----
+
+
+def test_assistant_fact_cited_with_the_users_question_keeps_only_the_assistant_message() -> None:
+    a, b, f = world()
+    client = all_categories_router(groups={"assistant_facts": [{"indices": [0]}]})
+    items, st = run([cand(a, "assistant_fact", [0, 1])], [a, b, f], client)
+    (item,) = of(items, "assistant_facts")
+    assert item.evidence_count == 1 and [e.message_id for e in item.evidence] == ["a-m1"]
+    assert item.evidence[0].speaker == "Assistant"
+    assert st.dropped_shared_conversation == 0 and st.dropped_wrong_speaker == 0
+
+
+def test_user_fact_cited_with_the_assistants_reply_keeps_only_the_user_message() -> None:
+    a, b, f = world()
+    client = all_categories_router(groups={"user_facts": [{"indices": [0]}]})
+    items, _ = run([cand(a, "user_fact", [0, 1])], [a, b, f], client)
+    (item,) = of(items, "user_facts")
+    assert [e.message_id for e in item.evidence] == ["a-m0"]
+
+
+LINK = "Is one of these facts an earlier, different value"
+
+
+def _link_world():
+    a, b, f = world()
+    old = cand(a, "user_fact", [4], "The user's rent is 1000 dollars a month.")
+    other = cand(a, "user_fact", [0], "The user adopted a beagle named Biscuit.")
+    new = cand(b, "changing_value", [0], "Rent is now 1500.", subject="rent", value="1500 dollars")
+    return a, b, f, [other, old, new]
+
+
+def test_an_earlier_user_fact_is_linked_as_the_old_value_of_a_single_valued_subject() -> None:
+    a, b, f, cands = _link_world()
+    client = all_categories_router(
+        groups={"user_facts": [{"indices": [0]}, {"indices": [1]}]},
+        **{LINK: [{"index": 1, "value": "1000 dollars"}]},
+    )
+    items, st = run(cands, [a, b, f], client)
+    (item,) = of(items, "changing_facts")
+    assert [e.message_id for e in item.evidence] == ["a-m4", "b-m0"]
+    assert st.linked_earlier_values == 1 and st.dropped_bad_link == 0
+    (prompt,) = client.with_needle(LINK)
+    assert "Subject: rent" in prompt and "[1] The user's rent is 1000" in prompt
+    assert "Rent is now" not in prompt.split("Below are")[1]  # only earlier conversations' facts
+    # the old rent is replaced, so it is no user_facts evidence; the dog fact still is
+    assert [i.evidence[0].message_id for i in of(items, "user_facts")] == ["a-m0"]
+    assert st.dropped_replaced_fact == 1
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        [{"index": 5, "value": "x"}],
+        [{"index": 1, "value": ""}],
+        [{"index": 1, "value": "1500 dollars"}],
+    ],
+)
+def test_bad_link_replies_are_dropped_and_counted(reply) -> None:
+    a, b, f, cands = _link_world()
+    client = all_categories_router(**{LINK: reply})
+    items, st = run(cands, [a, b, f], client)
+    assert of(items, "changing_facts") == [] and st.dropped_bad_link == 1
+    assert st.linked_earlier_values == 0
+
+
+def test_no_link_call_without_earlier_facts_or_when_the_subject_already_changed() -> None:
+    a, b, f = world()
+    client = all_categories_router()
+    run(six_candidates(a, b), [a, b, f], client)  # rent has two values already
+    assert not client.with_needle(LINK)
+    client = all_categories_router()
+    run([cand(b, "changing_value", [0], subject="rent", value="1500")], [a, b, f], client)
+    assert not client.with_needle(LINK)
+    client = all_categories_router()
+    _, _, _, cands = _link_world()
+    run(cands, [a, b, f], client, categories=["user_facts"])
+    assert not client.with_needle(LINK)

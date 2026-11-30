@@ -1,0 +1,16 @@
+Written for pensieve-traces (MIT License, see the repository LICENSE). Not adapted from Salesforce ConvoMem.
+Used by the changing-facts step: it finds the earlier value of a subject among user facts from earlier conversations, because the extraction step sees one conversation at a time.
+=====PROMPT=====
+You are helping build a memory benchmark about one real person, "the user". In a conversation with an AI assistant, the user stated a value that can change over time:
+
+Subject: {subject}
+Value now: {value}
+Statement: {statement}
+
+Below are numbered facts the user stated in earlier conversations. Do not invent anything.
+
+{facts}
+
+Is one of these facts an earlier, different value of the same subject (for example an old budget, an old city or an old supplier that the value now replaced)? Pick it only if it is clearly the same subject and its value differs from the value now.
+
+Return only a JSON list, no other text: [{"index": 2, "value": "the earlier value in a few words"}]. If no fact fits, return [].

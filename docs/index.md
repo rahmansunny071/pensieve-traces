@@ -38,7 +38,7 @@ pi (later)  ─┘            timestamp, role, text,      ├─ ConvoMem conver
 
 ## License
 
-pensieve-traces is MIT-licensed, except the ConvoMem builder's prompt files (`pensieve_traces/builders/convomem/prompts/`), which are adapted from [Salesforce ConvoMem](https://github.com/SalesforceAIResearch/ConvoMem) and stay under the Apache License 2.0 (`verify_respond.txt`, `judge_rubric_evidence.txt` and `check_stale.txt`, written for this repo, are MIT). The repository's [`LICENSE`](https://github.com/rahmansunny071/pensieve-traces/blob/main/LICENSE) and [`NOTICE`](https://github.com/rahmansunny071/pensieve-traces/blob/main/NOTICE) have the details.
+pensieve-traces is MIT-licensed, except the ConvoMem builder's prompt files (`pensieve_traces/builders/convomem/prompts/`), which are adapted from [Salesforce ConvoMem](https://github.com/SalesforceAIResearch/ConvoMem) and stay under the Apache License 2.0 (`verify_respond.txt`, `judge_rubric_evidence.txt`, `check_stale.txt` and `link_changing.txt`, written for this repo, are MIT). The repository's [`LICENSE`](https://github.com/rahmansunny071/pensieve-traces/blob/main/LICENSE) and [`NOTICE`](https://github.com/rahmansunny071/pensieve-traces/blob/main/NOTICE) have the details.
 
 ---
 

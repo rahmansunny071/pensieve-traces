@@ -20,8 +20,11 @@ How an item is made (grouping by code, wording by the model):
   same thing merged (equal after normalizing, or the same numbers and one value's other words
   contained in the other's, so "Lisbon" and "moved to Lisbon last spring" are no change; a negation
   on one side only is a change), the latest 6 kept, at least 2 needed. A group with a missing
-  timestamp is dropped. A message holding a value that a later one replaced never becomes evidence
-  in another category: candidates drawn from it are dropped (``dropped_replaced_fact``).
+  timestamp is dropped. A subject with a single value first gets one model call
+  (``link_changing.txt``, written for this repo) that may pick an earlier ``user_fact`` from another
+  conversation holding the old value, since extraction sees one conversation at a time (#138). A
+  message holding a value that a later one replaced never becomes evidence in another category:
+  candidates drawn from it are dropped (``dropped_replaced_fact``).
 * The model then writes the question and the answer (``items_<category>.txt``). It never writes
   evidence: the evidence messages are the candidates' verbatim messages. Preferences and implicit
   connections answers are rubrics; abstention answers are model-written.
@@ -30,7 +33,9 @@ Checks, each failure drops the item and bumps one :class:`Stats` counter: every 
 comes from a different conversation (``evidence_count == len(conversation_ids)``, as ConvoMem's
 validator and convomem-arena require; checked before any wording call); evidence equals a full
 message of its conversation; ``user_facts`` evidence is said by the user and ``assistant_facts``
-evidence by the assistant (convomem-arena's ``wrong_evidence_speaker``); chronology of changing facts; the answer of a changing fact contains
+evidence by the assistant (convomem-arena's ``wrong_evidence_speaker``; a candidate that also cites
+messages by the other speaker, such as the user's question before a recommendation, keeps only the
+expected speaker's messages as evidence); chronology of changing facts; the answer of a changing fact contains
 its last value (numbers compared as numbers, so "$1,500" holds 1500); no question duplicates an earlier kept one; no other conversation gives the answer
 away (convomem-arena's ``check_filler``, see ``_text.py``). With ``verify=True`` (the default)
 two model checks follow:
@@ -58,7 +63,8 @@ The wording reply is ``[{"question", "answer"}]``, or a bare ``{"question", "ans
 (accepted in this step only).
 
 Prompts are adapted from Salesforce ConvoMem (Apache-2.0), except ``verify_respond.txt``,
-``judge_rubric_evidence.txt`` and ``check_stale.txt``, which were written for this repo (MIT); see
+``judge_rubric_evidence.txt``, ``check_stale.txt`` and ``link_changing.txt``, which were written for
+this repo (MIT); see
 ``prompts/`` and the repo ``NOTICE``.
 
 Cache: with ``cache_dir`` every model call (groups, wording, answers, judges) is cached exactly as in
@@ -75,7 +81,7 @@ import logging
 import os
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from importlib import resources
 from typing import Any
@@ -153,6 +159,7 @@ ITEM_PROMPT_FILES = (
     *(f"items_{c}.txt" for c in CATEGORIES),
     "verify_answer.txt",
     "verify_respond.txt",
+    "link_changing.txt",
     "judge_default.txt",
     "judge_rubric_evidence.txt",
     "check_stale.txt",
@@ -229,6 +236,8 @@ class Stats:
     )
     dropped_chronology: int = 0
     dropped_replaced_fact: int = 0  # a candidate whose message holds a value later replaced
+    linked_earlier_values: int = 0  # user facts found to hold an earlier value of a subject (#138)
+    dropped_bad_link: int = 0  # link replies with a bad index, no value or the same value
     dropped_answer_mismatch: int = 0
     dropped_duplicate_question: int = 0
     dropped_answer_in_filler: int = 0
@@ -335,14 +344,21 @@ class _Run:
         return [f for f in self._filler if f[0] not in evidence_ids]
 
 
-def _evidence_of(group: list[Candidate]) -> list[EvidenceMessage]:
+def _evidence_of(group: list[Candidate], speaker: str | None = None) -> list[EvidenceMessage]:
+    """The group's messages, each once. With ``speaker``, a candidate that cites a message by that
+    speaker keeps only those: the extractor often cites the user's question with the assistant's
+    recommendation, and ConvoMem evidence is the assistant's message alone (#138). A candidate with
+    no message by ``speaker`` keeps all of them, so the speaker check still drops it."""
     seen: set[tuple[str, str]] = set()
     out: list[EvidenceMessage] = []
     for c in group:
-        for mid, speaker, text in zip(c.message_ids, c.speakers, c.texts, strict=False):
+        rows = list(zip(c.message_ids, c.speakers, c.texts, strict=False))
+        if speaker and any(s == speaker for _, s, _ in rows):
+            rows = [r for r in rows if r[1] == speaker]
+        for mid, speaker_, text in rows:
             if (c.conversation_id, mid) not in seen:
                 seen.add((c.conversation_id, mid))
-                out.append(EvidenceMessage(c.conversation_id, mid, speaker, text))
+                out.append(EvidenceMessage(c.conversation_id, mid, speaker_, text))
     return out
 
 
@@ -447,6 +463,84 @@ def _changing_runs(run: _Run, candidates: list[Candidate]) -> list[list[list[Can
         if len(runs) >= 2:
             out.append(runs)
     return out
+
+
+def _parse_links(raw: str) -> list[Any]:
+    """The link reply: ``[{"index", "value"}]``, or a bare ``{"index", "value"}`` object."""
+    try:
+        return parse_reply(raw)
+    except (ValueError, TypeError) as exc:
+        found = parse_object_reply(raw, {"index", "value"})
+        if found is None:
+            raise exc from None
+        return [found]
+
+
+def _first_time(c: Candidate) -> Any:
+    return c.timestamps[0] if c.timestamps else None
+
+
+def _link_earlier_values(run: _Run, candidates: list[Candidate], chunk: int) -> list[Candidate]:
+    """Earlier values for subjects that have only one ``changing_value`` (#138).
+
+    The extractor sees one conversation at a time, so a value stated before it changed ("bulk
+    orders ship with FedEx") is usually tagged ``user_fact``, and only the later message ("now UPS,
+    replacing FedEx") is a ``changing_value``. For each subject with a single value, one model call
+    (``link_changing.txt``) is shown up to ``chunk`` user facts from other conversations that come
+    before it and picks the one that states an earlier, different value of that subject. Code
+    checks the index, the timestamp order and that the value differs; the picked fact is returned as
+    a new ``changing_value`` candidate with the same messages, and the original then counts as
+    replaced, so it is never evidence in another category."""
+    by_subject: dict[str, list[Candidate]] = {}
+    for c in candidates:
+        key = norm(c.subject or "")
+        if c.kind == "changing_value" and key and norm(c.value or ""):
+            by_subject.setdefault(key, []).append(c)
+    template = _load("link_changing.txt")
+    added: list[Candidate] = []
+    for group in by_subject.values():
+        if len(group) != 1 or _first_time(group[0]) is None:
+            continue
+        latest = group[0]
+        earlier = [
+            c
+            for c in candidates
+            if c.kind == "user_fact"
+            and c.conversation_id != latest.conversation_id
+            and _first_time(c) is not None
+            and _first_time(c) < _first_time(latest)
+        ][-chunk:]
+        if not earlier:
+            continue
+        facts = "\n".join(f"[{i}] {c.statement}" for i, c in enumerate(earlier))
+        prompt = _fill(
+            template,
+            subject=latest.subject or "",
+            value=latest.value or "",
+            statement=latest.statement,
+            facts=facts,
+        )
+        reply = run.ask(prompt, json_reply=True, parse=_parse_links)
+        entry = reply[0] if reply else None
+        if not isinstance(entry, dict):
+            continue
+        i, value = entry.get("index"), entry.get("value")
+        if (
+            not isinstance(i, int)
+            or isinstance(i, bool)
+            or not 0 <= i < len(earlier)
+            or not isinstance(value, str)
+            or not value.strip()
+            or _same_value(value, latest.value or "")
+        ):
+            run.stats.dropped_bad_link += 1
+            continue
+        found = earlier[i]
+        added.append(
+            replace(found, kind="changing_value", subject=latest.subject, value=value.strip())
+        )
+        run.stats.linked_earlier_values += 1
+    return added
 
 
 def _replaced_messages(groups: list[list[list[Candidate]]]) -> set[tuple[str, str]]:
@@ -705,6 +799,8 @@ def build_items(
     ``ValueError`` before any model call. Skipped categories cost no model call and keep a zero in
     ``Stats.items_by_category``. A question is only deduplicated against the chosen categories, so
     a subset can keep a question that the full build drops as a duplicate of a skipped category's.
+    The earlier-value link step runs only when ``changing_facts`` is chosen, so without it a user
+    fact that a later conversation replaced can still be ``user_facts`` evidence.
 
     ``sessions`` must be the redacted sessions the candidates came from (see the module
     docstring). Returns the items, in category order, and the :class:`Stats` (pass ``stats`` to
@@ -722,6 +818,8 @@ def build_items(
     run = _Run(client, sessions, cache_dir, stats)
     items: list[EvidenceItem] = []
     seen_questions: set[str] = set()
+    if "changing_facts" in wanted:
+        candidates = candidates + _link_earlier_values(run, candidates, group_chunk)
     runs_by_subject = _changing_runs(run, candidates)
     merged = [[r[-1] for r in runs] for runs in runs_by_subject]  # a repeated value: the later one
     replaced = _replaced_messages(runs_by_subject)
@@ -743,7 +841,7 @@ def build_items(
             pool = [c for c in pool if id(c) not in stale]
             groups = _model_groups(run, category, pool, group_chunk) if pool else []
         for group in groups:
-            evidence = _evidence_of(group)
+            evidence = _evidence_of(group, _EXPECTED_SPEAKER.get(category))
             if len(evidence) not in counts:
                 stats.dropped_bad_group += 1
                 continue
