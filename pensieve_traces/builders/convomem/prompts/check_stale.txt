@@ -1,0 +1,14 @@
+Written for pensieve-traces (MIT License, see the repository LICENSE). Not adapted from Salesforce ConvoMem.
+Used by the stale check (with verify) for user_facts, preferences and implicit_connections: a later conversation can show that what an item's evidence says about the person is no longer true.
+=====PROMPT=====
+You are checking one test item of a memory benchmark about a person. The item is built on these messages from earlier conversations:
+
+{evidence}
+
+These statements come from the person's later conversations:
+
+{later}
+
+Does any later statement contradict the messages above, or show that what they say about the person is no longer true? Examples: a plan that changed, a restriction that ended, a preference the person dropped, a value that was replaced. A later statement that adds a detail, repeats the same thing or is about something else does not count.
+
+Answer with one word: STALE if a later statement makes the messages above out of date, CURRENT if none does.

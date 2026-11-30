@@ -1,0 +1,29 @@
+Written for pensieve-traces (MIT License, see the repository LICENSE). Not adapted from Salesforce ConvoMem.
+Used by the opt-in rubric check (verify_rubric) for the rubric-graded categories: the judge sees the evidence the item is built on, so it can tell a rubric the evidence does not support (UNSUPPORTED, the item is at fault) from a reply that misses the rubric (WRONG).
+=====PROMPT=====
+You are checking one test item of a memory benchmark and a reply to it.
+
+The person sent this request to their assistant:
+
+{question}
+
+Earlier, in other conversations, the person or the assistant said this. It is the evidence the item is built on:
+
+{evidence}
+
+The item's rubric says what a good reply to the request does:
+
+{answer}
+
+The assistant's reply:
+
+{response}
+
+Step 1. Decide whether the rubric is supported. Each requirement in it must follow from the evidence or from the request itself. A requirement that stretches a preference to a topic the evidence is not about, or that asks for a detail nobody stated, is not supported.
+
+Step 2. If the rubric is supported, decide whether the reply meets it. Judge what the reply does, not its wording. A reply that applies what the evidence says and avoids what the rubric rules out meets the rubric, even when it adds other accurate, relevant suggestions.
+
+Answer with one word:
+UNSUPPORTED if the rubric asks for something the evidence does not support.
+RIGHT if the rubric is supported and the reply meets it.
+WRONG if the rubric is supported and the reply does not meet it.

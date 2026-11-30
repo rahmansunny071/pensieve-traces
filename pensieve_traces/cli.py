@@ -477,7 +477,12 @@ def _build_convomem(args: argparse.Namespace) -> None:
             "unparseable replies); check the endpoint and --model"
         )
     items, item_stats = build_items(
-        candidates, prepared, client, cache_dir=cache_dir, stats=item_stats
+        candidates,
+        prepared,
+        client,
+        verify_rubric=args.verify_rubric,
+        cache_dir=cache_dir,
+        stats=item_stats,
     )
     if not items:
         raise CliError(
@@ -592,6 +597,14 @@ def _parser() -> argparse.ArgumentParser:
     cm.add_argument("--topics", help="JSON file mapping topic names to id/project/title matchers")
     cm.add_argument(
         "--cache-dir", help="model reply cache (default: <out>.cache, beside the dataset)"
+    )
+    cm.add_argument(
+        "--verify-rubric",
+        action="store_true",
+        help=(
+            "also check preferences and implicit_connections items by replying to them (up to "
+            "3 tries, 2 failures drop the item); off by default"
+        ),
     )
     cm.add_argument(
         "--from",

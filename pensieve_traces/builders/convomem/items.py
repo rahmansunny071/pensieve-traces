@@ -32,16 +32,34 @@ validator and convomem-arena require; checked before any wording call); evidence
 message of its conversation; ``user_facts`` evidence is said by the user and ``assistant_facts``
 evidence by the assistant (convomem-arena's ``wrong_evidence_speaker``); chronology of changing facts; the answer of a changing fact contains
 its last value (numbers compared as numbers, so "$1,500" holds 1500); no question duplicates an earlier kept one; no other conversation gives the answer
-away (convomem-arena's ``check_filler``, see ``_text.py``); and, with ``verify=True``, a model
-answers the question from the evidence conversations only (for ``preferences`` and
-``implicit_connections``, whose "questions" are requests, it replies to the request as the
-assistant, with ``verify_respond.txt``, written for this repo) and a judge prompt (copied from
-ConvoMem's ``AnsweringEvaluation.scala``) must say RIGHT, either alone or after a label such as
-"Answer:". The wording reply is ``[{"question", "answer"}]``, or a bare ``{"question", "answer"}``
-object (accepted in this step only). Abstention passes when the model
-abstains.
+away (convomem-arena's ``check_filler``, see ``_text.py``). With ``verify=True`` (the default)
+two model checks follow:
 
-Prompts are adapted from Salesforce ConvoMem (Apache-2.0); see ``prompts/`` and the repo ``NOTICE``.
+* Stale check, for ``user_facts``, ``preferences`` and ``implicit_connections``: the statements of
+  later conversations that share a content word with the item (at most 40, most shared first) go
+  to the model with the evidence messages (``check_stale.txt``); ``STALE`` drops the item
+  (``dropped_stale``). No related later statement, a missing timestamp or a failed or unreadable
+  reply keep it.
+* Answer check, for exact-graded items (``user_facts``, ``assistant_facts``, ``changing_facts``,
+  ``abstention``): a model answers the question from the evidence conversations only
+  (``verify_answer.txt``) and the category's judge prompt (copied from ConvoMem's
+  ``AnsweringEvaluation.scala``) must say RIGHT, either alone or after a label such as "Answer:".
+  Abstention passes when the model abstains.
+* Rubric check, for rubric-graded items (``preferences``, ``implicit_connections``), only with
+  ``verify_rubric=True`` (off by default: with a weak model it dropped more good items than bad
+  ones, see issue #134; ``unverified_rubric`` counts the items kept without it). The model replies
+  to the request as the assistant (``verify_respond.txt``) and a judge that also sees the evidence
+  messages (``judge_rubric_evidence.txt``) says RIGHT, WRONG or UNSUPPORTED. Up to three tries,
+  each with its own reply style: two WRONG drop the item, two RIGHT keep it, and UNSUPPORTED (the
+  rubric asks for something the evidence does not support) drops it at once
+  (``dropped_rubric_unsupported``, also counted in ``dropped_verification``).
+
+The wording reply is ``[{"question", "answer"}]``, or a bare ``{"question", "answer"}`` object
+(accepted in this step only).
+
+Prompts are adapted from Salesforce ConvoMem (Apache-2.0), except ``verify_respond.txt``,
+``judge_rubric_evidence.txt`` and ``check_stale.txt``, which were written for this repo (MIT); see
+``prompts/`` and the repo ``NOTICE``.
 
 Cache: with ``cache_dir`` every model call (groups, wording, answers, judges) is cached exactly as in
 :func:`~pensieve_traces.builders.convomem.extract_candidates`: same directory rules, keyed on the
@@ -58,6 +76,7 @@ import os
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from importlib import resources
 from typing import Any
 
@@ -135,7 +154,8 @@ ITEM_PROMPT_FILES = (
     "verify_answer.txt",
     "verify_respond.txt",
     "judge_default.txt",
-    "judge_rubric.txt",
+    "judge_rubric_evidence.txt",
+    "check_stale.txt",
     "judge_user_facts_single.txt",
     "judge_user_facts_multi.txt",
     "judge_abstention.txt",
@@ -143,11 +163,21 @@ ITEM_PROMPT_FILES = (
 _PROMPTS = resources.files("pensieve_traces.builders.convomem") / "prompts"
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
 # A verdict at the start of the reply, optionally after a label such as "Answer:" or "**Verdict**:".
-_VERDICT = re.compile(
-    r"\W*(?:(?:final\s+)?(?:answer|verdict|judg(?:e)?ment|result|response|evaluation|grade)\W*:\W*)?"
-    r"(RIGHT|WRONG)\b",
-    re.IGNORECASE,
+_LABEL = r"\W*(?:(?:final\s+)?(?:answer|verdict|judg(?:e)?ment|result|response|evaluation|grade)\W*:\W*)?"
+_VERDICT = re.compile(_LABEL + r"(RIGHT|WRONG)\b", re.IGNORECASE)
+_RUBRIC_VERDICT = re.compile(_LABEL + r"(RIGHT|WRONG|UNSUPPORTED)\b", re.IGNORECASE)
+_STALE_VERDICT = re.compile(_LABEL + r"(STALE|CURRENT)\b", re.IGNORECASE)
+# The opt-in rubric check: up to this many tries, each with its own reply style; two failed tries
+# drop the item, two passed ones keep it.
+_RUBRIC_STYLES = (
+    "",
+    " Keep the reply short and concrete.",
+    " Make the reply fit everything the conversations say about the person.",
 )
+# The stale check runs for these categories (assistant_facts record what was said, changing_facts
+# are about change, abstention has its own filler check).
+_STALE_CATEGORIES = ("user_facts", "preferences", "implicit_connections")
+_STALE_MAX_STATEMENTS = 40
 _MAX_CHANGING = 6
 
 
@@ -203,7 +233,11 @@ class Stats:
     dropped_duplicate_question: int = 0
     dropped_answer_in_filler: int = 0
     dropped_topic_in_filler: int = 0
+    dropped_stale: int = 0  # a later conversation makes the evidence out of date (verify)
     dropped_verification: int = 0
+    dropped_rubric_unsupported: int = 0  # part of dropped_verification: the rubric judge said
+    # UNSUPPORTED (verify_rubric)
+    unverified_rubric: int = 0  # kept rubric items that the opt-in rubric check did not run on
     dropped_verification_by_category: dict[str, int] = field(
         default_factory=lambda: dict.fromkeys(CATEGORIES, 0)
     )
@@ -487,10 +521,10 @@ def _in_filler(run: _Run, item: EvidenceItem) -> str | None:
 
 
 def _judge_file(item: EvidenceItem) -> str:
-    """The judge prompt: the rubric judge for a rubric-graded item, whatever its category (the order
-    convomem-arena reads ``grading`` in), else the category's own judge."""
+    """The judge prompt: the evidence-aware rubric judge for a rubric-graded item, whatever its
+    category (the order convomem-arena reads ``grading`` in), else the category's own judge."""
     if item.grading == "rubric":
-        return "judge_rubric.txt"
+        return "judge_rubric_evidence.txt"
     if item.category == "user_facts":
         return (
             "judge_user_facts_single.txt"
@@ -508,17 +542,33 @@ def _verify_file(item: EvidenceItem) -> str:
     return "verify_respond.txt" if item.grading == "rubric" else "verify_answer.txt"
 
 
-def _verified(run: _Run, item: EvidenceItem) -> bool:
+def _conversation_blocks(run: _Run, item: EvidenceItem) -> str:
     wanted = set(item.conversation_ids)
     blocks = []
     for n, cid in enumerate((c for c in run.order if c in wanted), 1):
         lines = "\n".join(f"{m['speaker']}: {m['text']}" for m in run.messages[cid])
         blocks.append(f"Conversation {n}:\n{lines}")
-    answered = run.ask(
-        _fill(_load(_verify_file(item)), conversations="\n\n".join(blocks), question=item.question),
-        json_reply=False,
+    return "\n\n".join(blocks)
+
+
+def _first_text(reply: list[Any] | None) -> str | None:
+    return reply[0] if reply and isinstance(reply[0], str) else None
+
+
+def _verified(run: _Run, item: EvidenceItem) -> bool:
+    """The answer check of an exact-graded item: one answer from the evidence conversations, one
+    judge call that must say RIGHT."""
+    answered = _first_text(
+        run.ask(
+            _fill(
+                _load(_verify_file(item)),
+                conversations=_conversation_blocks(run, item),
+                question=item.question,
+            ),
+            json_reply=False,
+        )
     )
-    if not answered or not isinstance(answered[0], str):
+    if answered is None:
         return False
     if item.evidence_count == 1:
         evidence = item.evidence[0].text
@@ -526,18 +576,115 @@ def _verified(run: _Run, item: EvidenceItem) -> bool:
         evidence = "\n".join(
             f"Evidence Message {i}: {e.text}" for i, e in enumerate(item.evidence, 1)
         )
-    verdict = run.ask(
-        _fill(
-            _load(_judge_file(item)),
-            question=item.question,
-            answer=item.answer,
-            response=answered[0],
-            evidence=evidence,
-        ),
-        json_reply=False,
+    verdict = _first_text(
+        run.ask(
+            _fill(
+                _load(_judge_file(item)),
+                question=item.question,
+                answer=item.answer,
+                response=answered,
+                evidence=evidence,
+            ),
+            json_reply=False,
+        )
     )
-    match = _VERDICT.match(verdict[0]) if verdict and isinstance(verdict[0], str) else None
+    match = _VERDICT.match(verdict) if verdict else None
     return bool(match and match.group(1).upper() == "RIGHT")
+
+
+def _rubric_try(run: _Run, item: EvidenceItem, conversations: str, style: str) -> str:
+    """One try of the rubric check: ``RIGHT``, ``WRONG`` or ``UNSUPPORTED`` (a failed call or an
+    unreadable verdict is ``WRONG``)."""
+    reply = _first_text(
+        run.ask(
+            _fill(
+                _load("verify_respond.txt"),
+                conversations=conversations,
+                question=item.question,
+                style=style,
+            ),
+            json_reply=False,
+        )
+    )
+    if reply is None:
+        return "WRONG"
+    evidence = "\n".join(f"{e.speaker}: {e.text}" for e in item.evidence)
+    verdict = _first_text(
+        run.ask(
+            _fill(
+                _load("judge_rubric_evidence.txt"),
+                question=item.question,
+                evidence=evidence,
+                answer=item.answer,
+                response=reply,
+            ),
+            json_reply=False,
+        )
+    )
+    match = _RUBRIC_VERDICT.match(verdict) if verdict else None
+    return match.group(1).upper() if match else "WRONG"
+
+
+def _verified_rubric(run: _Run, item: EvidenceItem) -> bool:
+    """The opt-in rubric check: tries in turn, each with its own reply style, until two pass (keep)
+    or two fail (drop); an ``UNSUPPORTED`` verdict drops the item at once."""
+    conversations = _conversation_blocks(run, item)
+    passed = failed = 0
+    for style in _RUBRIC_STYLES:
+        verdict = _rubric_try(run, item, conversations, style)
+        if verdict == "UNSUPPORTED":
+            run.stats.dropped_rubric_unsupported += 1
+            return False
+        if verdict == "RIGHT":
+            passed += 1
+        else:
+            failed += 1
+        if passed == 2:
+            return True
+        if failed == 2:
+            return False
+    return passed > failed
+
+
+def _latest(group: list[Candidate]) -> datetime | None:
+    stamps = [t for c in group for t in c.timestamps]
+    if not stamps or any(t is None for t in stamps):
+        return None
+    return max(t for t in stamps if t is not None)
+
+
+def _stale(run: _Run, item: EvidenceItem, group: list[Candidate], pool: list[Candidate]) -> bool:
+    """The stale check: one model call with the item's evidence and the related statements of
+    later conversations (sharing a content word with the evidence or the item, most shared first,
+    at most ``_STALE_MAX_STATEMENTS``). ``True`` only when the model says STALE; no later related
+    statement, a missing timestamp, a failed call or an unreadable reply keep the item."""
+    latest = _latest(group)
+    if latest is None:
+        return False
+    own = set(item.conversation_ids)
+    terms = set(
+        content_words(" ".join([item.question, item.answer, *(e.text for e in item.evidence)]))
+    )
+    scored = []
+    seen: set[str] = set()
+    for n, c in enumerate(pool):
+        if c.conversation_id in own or not c.timestamps or any(t is None for t in c.timestamps):
+            continue
+        if min(t for t in c.timestamps if t is not None) <= latest or c.statement in seen:
+            continue
+        shared = len(terms & set(content_words(c.statement)))
+        if shared:
+            seen.add(c.statement)
+            scored.append((-shared, n, c.statement))
+    if not scored:
+        return False
+    later = "\n".join(f"- {s}" for _, _, s in sorted(scored)[:_STALE_MAX_STATEMENTS])
+    evidence = "\n".join(f"{e.speaker}: {e.text}" for e in item.evidence)
+    verdict = _first_text(
+        run.ask(_fill(_load("check_stale.txt"), evidence=evidence, later=later), json_reply=False)
+    )
+    match = _STALE_VERDICT.match(verdict) if verdict else None
+    return bool(match and match.group(1).upper() == "STALE")
 
 
 def build_items(
@@ -546,6 +693,7 @@ def build_items(
     client: ChatClient,
     *,
     verify: bool = True,
+    verify_rubric: bool = False,
     cache_dir: str | os.PathLike[str] | None = None,
     group_chunk: int = 50,
     categories: Iterable[str] | None = None,
@@ -560,7 +708,9 @@ def build_items(
 
     ``sessions`` must be the redacted sessions the candidates came from (see the module
     docstring). Returns the items, in category order, and the :class:`Stats` (pass ``stats`` to
-    reuse one). ``group_chunk >= 1`` is the number of candidates per grouping call. A failed model
+    reuse one). ``group_chunk >= 1`` is the number of candidates per grouping call. ``verify``
+    runs the stale check and the answer check; ``verify_rubric`` (needs ``verify``) adds the
+    rubric check for rubric-graded items (see the module docstring). A failed model
     call or unusable reply only loses that group or item and is counted, never raised.
     """
     if group_chunk < 1:
@@ -624,7 +774,14 @@ def build_items(
             if counter:
                 setattr(stats, counter, getattr(stats, counter) + 1)
                 continue
-            if verify and not _verified(run, item):
+            if verify and category in _STALE_CATEGORIES and _stale(run, item, group, candidates):
+                stats.dropped_stale += 1
+                continue
+            if verify and item.grading == "rubric" and not verify_rubric:
+                stats.unverified_rubric += 1
+            elif verify and not (
+                _verified_rubric(run, item) if item.grading == "rubric" else _verified(run, item)
+            ):
                 stats.dropped_verification += 1
                 stats.dropped_verification_by_category[category] += 1
                 continue
