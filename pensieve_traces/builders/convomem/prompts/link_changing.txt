@@ -7,7 +7,7 @@ Subject: {subject}
 Value now: {value}
 Statement: {statement}
 
-Below are numbered facts the user stated in earlier conversations. Do not invent anything.
+Below are numbered facts the user stated in earlier conversations, each with the message it comes from. Use the message as well as the fact: the message may hold more than the fact says. Do not invent anything.
 
 {facts}
 

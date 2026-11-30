@@ -1167,6 +1167,7 @@ def test_an_earlier_user_fact_is_linked_as_the_old_value_of_a_single_valued_subj
     assert st.linked_earlier_values == 1 and st.dropped_bad_link == 0
     (prompt,) = client.with_needle(LINK)
     assert "Subject: rent" in prompt and "[1] The user's rent is 1000" in prompt
+    assert "Message: My rent is 1000 dollars a month." in prompt
     assert "Rent is now" not in prompt.split("Below are")[1]  # only earlier conversations' facts
     # the old rent is replaced, so it is no user_facts evidence; the dog fact still is
     assert [i.evidence[0].message_id for i in of(items, "user_facts")] == ["a-m0"]
