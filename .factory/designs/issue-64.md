@@ -5,7 +5,7 @@ Four non-blocking findings from the review of PR #61, all about yield or checks 
 - `_Run.ask` takes an optional `parse` callable (default the shared `parse_reply`). `_wording` passes `_parse_wording`: `parse_reply` first, then `parse_object_reply(raw, {"question","answer"})` (new in `_common.py`: the whole reply or the last object in it holding both keys). `parse_reply` is untouched.
 - `_VERDICT` accepts one optional label (answer, verdict, judgment, result, response, evaluation, grade, "final ..." ) plus a colon before RIGHT/WRONG. A verdict later in a sentence still does not count.
 - Group prompts: fix the text, not the payload. "shows who said it (User or Assistant) and its statement" is what `_model_groups` sends; sending messages would add tokens to every grouping call for no gain, since the statement and speaker are what the grouping needs. This changes prompt hashes and cache keys.
-- Speaker: `_EXPECTED_SPEAKER = {user_facts: User, assistant_facts: Assistant}` (convomem-arena's `EXPECTED_SPEAKER`); a group with any other speaker is dropped before wording, counter `dropped_wrong_speaker`.
+- Speaker: `_EXPECTED_SPEAKER = {user_facts: User, assistant_facts: Assistant}` (convomem-arena's `EXPECTED_SPEAKER`); a group with any other speaker is dropped before wording, counter `dropped_wrong_speaker`. (Since #138, a candidate that also cites the other speaker's messages keeps only the expected speaker's messages as evidence; only a candidate with none by the expected speaker is dropped.)
 ## Files & interfaces touched
 - CHANGED: `builders/convomem/items.py`, `builders/convomem/_common.py`, `prompts/group_*.txt` (5), `tests/test_convomem_items.py`, `CHANGELOG.md`
 - NEW: this file

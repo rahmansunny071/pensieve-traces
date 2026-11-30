@@ -799,6 +799,8 @@ def build_items(
     ``ValueError`` before any model call. Skipped categories cost no model call and keep a zero in
     ``Stats.items_by_category``. A question is only deduplicated against the chosen categories, so
     a subset can keep a question that the full build drops as a duplicate of a skipped category's.
+    The earlier-value link step runs only when ``changing_facts`` is chosen, so without it a user
+    fact that a later conversation replaced can still be ``user_facts`` evidence.
 
     ``sessions`` must be the redacted sessions the candidates came from (see the module
     docstring). Returns the items, in category order, and the :class:`Stats` (pass ``stats`` to
