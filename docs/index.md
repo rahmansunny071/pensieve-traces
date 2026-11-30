@@ -5,6 +5,8 @@ description: "Turn coding-agent session traces and claude.ai chat exports into s
 
 # pensieve-traces
 
+<p class="pt-built-with" markdown>:material-factory: Built with [amplifactory](https://github.com/rahmansunny071/amplifactory) · [How this repo is built](reference/factory.md)</p>
+
 Claude Code (and other agents) record every session as raw JSONL. Those files hold far more than the conversation: file-history backups, full API request blobs, cost state and UI flags, plus whatever secrets, paths and private code passed through the session. claude.ai chats can be exported as a data export (`conversations.json`). pensieve-traces reads both into one canonical session model, redacts them, and writes:
 
 | Output | What it is | Status |
@@ -36,7 +38,7 @@ pi (later)  ─┘            timestamp, role, text,      ├─ ConvoMem conver
 
 ## License
 
-pensieve-traces is MIT-licensed, except the ConvoMem builder's prompt files (`pensieve_traces/builders/convomem/prompts/`), which are adapted from [Salesforce ConvoMem](https://github.com/SalesforceAIResearch/ConvoMem) and stay under the Apache License 2.0 (`verify_respond.txt` and `link_changing.txt`, written for this repo, are MIT). The repository's [`LICENSE`](https://github.com/rahmansunny071/pensieve-traces/blob/main/LICENSE) and [`NOTICE`](https://github.com/rahmansunny071/pensieve-traces/blob/main/NOTICE) have the details.
+pensieve-traces is MIT-licensed, except the ConvoMem builder's prompt files (`pensieve_traces/builders/convomem/prompts/`), which are adapted from [Salesforce ConvoMem](https://github.com/SalesforceAIResearch/ConvoMem) and stay under the Apache License 2.0 (`verify_respond.txt`, `judge_rubric_evidence.txt`, `check_stale.txt` and `link_changing.txt`, written for this repo, are MIT). The repository's [`LICENSE`](https://github.com/rahmansunny071/pensieve-traces/blob/main/LICENSE) and [`NOTICE`](https://github.com/rahmansunny071/pensieve-traces/blob/main/NOTICE) have the details.
 
 ---
 

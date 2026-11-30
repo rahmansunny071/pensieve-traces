@@ -11,9 +11,9 @@ pensieve_traces/builders/convomem/prompts/LICENSE-Apache-2.0.txt). They were mod
 pensieve-traces: rewritten to extract candidate facts from existing conversations, to group
 them and write questions and answers for them, and to answer and judge those questions; the judge
 prompts (judge_*.txt) are ConvoMem's AnsweringEvaluation.scala prompts with only the template
-syntax changed. Each file keeps Salesforce's copyright and license header and says what changed. The exceptions are
-verify_respond.txt and link_changing.txt, which were written for pensieve-traces and are under the
-MIT License.
+syntax changed. Each file keeps Salesforce's copyright and license header and says what changed.
+The exceptions are verify_respond.txt, judge_rubric_evidence.txt, check_stale.txt and
+link_changing.txt, which were written for pensieve-traces and are under the MIT License.
 
 pensieve_traces/builders/convomem/_text.py is ported from convomem-arena
 (https://github.com/rahmansunny071/convomem-arena, convomem_arena/text.py), by the same author as

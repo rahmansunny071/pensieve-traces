@@ -51,7 +51,7 @@ See [Development](https://rahmansunny071.github.io/pensieve-traces/reference/dev
 
 ## License
 
-MIT (see [`LICENSE`](LICENSE)), except the ConvoMem builder's prompt files in `pensieve_traces/builders/convomem/prompts/`: they are adapted from [Salesforce ConvoMem](https://github.com/SalesforceAIResearch/ConvoMem) and stay under the Apache License 2.0, with Salesforce's copyright header kept in each file and the full text next to them (`verify_respond.txt` and `link_changing.txt` were written for this repo and are MIT). See [`NOTICE`](NOTICE).
+MIT (see [`LICENSE`](LICENSE)), except the ConvoMem builder's prompt files in `pensieve_traces/builders/convomem/prompts/`: they are adapted from [Salesforce ConvoMem](https://github.com/SalesforceAIResearch/ConvoMem) and stay under the Apache License 2.0, with Salesforce's copyright header kept in each file and the full text next to them (`verify_respond.txt`, `judge_rubric_evidence.txt`, `check_stale.txt` and `link_changing.txt` were written for this repo and are MIT). See [`NOTICE`](NOTICE).
 
 ## Author
 

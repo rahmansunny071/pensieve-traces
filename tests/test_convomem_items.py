@@ -21,7 +21,12 @@ from pensieve_traces.builders.convomem._text import content_words, specifics
 from pensieve_traces.builders.convomem.items import ITEM_PROMPT_FILES, PROMPT_DELIMITER, _load
 from pensieve_traces.builders.llm import ModelClientError
 
-_ORIGINAL_PROMPTS = {"verify_respond.txt", "link_changing.txt"}
+_ORIGINAL_PROMPTS = {
+    "verify_respond.txt",
+    "judge_rubric_evidence.txt",
+    "check_stale.txt",
+    "link_changing.txt",
+}
 _PROMPT_DIR = resources.files("pensieve_traces.builders.convomem") / "prompts"
 GROUP = "Propose groups of facts"
 GROUPS = {
@@ -33,6 +38,8 @@ GROUPS = {
 }
 VERIFY = "You are answering a question about a person"
 RESPOND = "You are a personal assistant. Below are earlier conversations"
+RUBRIC_JUDGE = "You are checking one test item of a memory benchmark and a reply to it."
+STALE = "These statements come from the person's later conversations"
 JUDGE = "RIGHT"
 IDK = "There is no information in prior conversations to answer this question"
 TASKS = {
@@ -474,7 +481,8 @@ def test_check_verification_failure_drops_and_verify_false_skips_it() -> None:
     cands = [cand(a, "user_fact", [0])]
     wrong = all_categories_router(**{JUDGE: "WRONG"})
     items, st = run(cands, [a, b, f], wrong)
-    assert items == [] and st.dropped_verification >= 1
+    # the rubric items are kept unchecked: the rubric check is opt-in
+    assert not [i for i in items if i.grading == "exact"] and st.dropped_verification >= 1
     assert sum(st.dropped_verification_by_category.values()) == st.dropped_verification
     assert st.dropped_verification_by_category["user_facts"] >= 1
     assert wrong.with_needle(VERIFY)
@@ -519,32 +527,176 @@ def test_verification_answers_from_the_evidence_conversations_only() -> None:
 def test_rubric_items_are_verified_by_replying_to_the_request() -> None:
     a, b, f = world()
     client = all_categories_router(groups={c: [{"indices": [0]}] for c in GROUPS})
-    items, _ = run(six_candidates(a, b), [a, b, f], client)
+    items, st = run(six_candidates(a, b), [a, b, f], client, verify_rubric=True)
     kept = {i.category for i in items}
     assert {"preferences", "implicit_connections", "user_facts"} <= kept
+    assert st.unverified_rubric == 0
     respond = client.with_needle(RESPOND)
     answer = client.with_needle(VERIFY)
-    # one respond-style call per rubric item, none for the others
-    assert len(respond) == sum(i.category in ("preferences", "implicit_connections") for i in items)
+    # two passing respond-style tries per rubric item, none for the others
+    assert len(respond) == 2 * sum(i.grading == "rubric" for i in items)
     assert any("Where should I sit on a flight?" in p for p in respond)
     assert any("What should I do today?" in p for p in respond)
     assert not any("Biscuit" in p and "name of the dog" in p for p in respond)
     assert answer and not any(
         "Where should I sit on a flight?" in p or "What should I do today?" in p for p in answer
     )
-    # the judge for rubric items is still the rubric judge and sees the model's reply
-    rubric_judges = [c for c in client.calls if "criteria in a rubric" in c]
+    # the rubric judge sees the model's reply and the evidence messages
+    rubric_judges = client.with_needle(RUBRIC_JUDGE)
     assert rubric_judges and all("My reply." in c for c in rubric_judges)
+    assert any("User: I prefer window seats on long flights." in c for c in rubric_judges)
 
 
 def test_respond_prompt_gets_conversations_and_request_only() -> None:
     a, b, f = world()
     client = all_categories_router(groups={"preferences": [{"indices": [0]}]})
-    run([cand(a, "preference", [2])], [a, b, f], client)
+    run([cand(a, "preference", [2])], [a, b, f], client, verify_rubric=True)
     prompt = client.with_needle(RESPOND)[0]
     assert "Conversation 1:\nUser: I adopted a beagle" in prompt and "window seats" in prompt
     assert "Where should I sit on a flight?" in prompt and "gardening" not in prompt
-    assert "{question}" not in prompt and "{conversations}" not in prompt
+    assert (
+        "{question}" not in prompt and "{conversations}" not in prompt and "{style}" not in prompt
+    )
+
+
+def test_rubric_check_is_opt_in() -> None:
+    a, b, f = world()
+    client = all_categories_router(
+        groups={c: [{"indices": [0]}] for c in GROUPS}, **{RUBRIC_JUDGE: "WRONG"}
+    )
+    items, st = run(six_candidates(a, b), [a, b, f], client)
+    assert {"preferences", "implicit_connections"} <= {i.category for i in items}
+    assert not client.with_needle(RESPOND) and not client.with_needle(RUBRIC_JUDGE)
+    assert st.unverified_rubric == 2 and st.dropped_verification == 0
+    off = all_categories_router(groups={c: [{"indices": [0]}] for c in GROUPS})
+    _, st = run(six_candidates(a, b), [a, b, f], off, verify=False, verify_rubric=True)
+    assert not off.with_needle(RESPOND) and st.unverified_rubric == 0
+
+
+@pytest.mark.parametrize(
+    "verdicts,kept,tries",
+    [
+        (["RIGHT", "RIGHT"], True, 2),
+        (["WRONG", "RIGHT", "RIGHT"], True, 3),
+        (["RIGHT", "WRONG", "WRONG"], False, 3),
+        (["WRONG", "WRONG"], False, 2),
+        (["Verdict: right", "maybe", "Answer: RIGHT"], True, 3),
+        (["UNSUPPORTED"], False, 1),
+        (["RIGHT", "unsupported."], False, 2),
+    ],
+)
+def test_rubric_check_takes_two_of_three_tries(verdicts, kept, tries) -> None:
+    a, b, f = world()
+    judge = seq(*verdicts)
+    client = Router(
+        (RESPOND, "My reply."),
+        (RUBRIC_JUDGE, judge),
+        (GROUPS["preferences"], [{"indices": [0]}]),
+        (TASKS["preferences"], qa("Where should I sit on a flight?", "Prefers window seats.")),
+    )
+    items, st = run(
+        [cand(a, "preference", [2])],
+        [a, b, f],
+        client,
+        verify_rubric=True,
+        categories=["preferences"],
+    )
+    assert bool(items) is kept
+    respond = client.with_needle(RESPOND)
+    assert len(respond) == tries == len(client.with_needle(RUBRIC_JUDGE))
+    assert len(set(respond)) == tries  # each try has its own reply style, so its own cache key
+    assert st.dropped_verification == (0 if kept else 1)
+    assert st.dropped_rubric_unsupported == (1 if "unsupported" in verdicts[-1].lower() else 0)
+
+
+def test_rubric_tries_are_cached_one_by_one(tmp_path) -> None:
+    a, b, f = world()
+
+    def client():
+        return Router(  # each try gets its own reply, as a real model does for a new style
+            (RESPOND, seq("Reply one.", "Reply two.", "Reply three.")),
+            (RUBRIC_JUDGE, seq("WRONG", "RIGHT", "RIGHT")),
+            (GROUPS["preferences"], [{"indices": [0]}]),
+            (TASKS["preferences"], qa("Where should I sit on a flight?", "Prefers window seats.")),
+        )
+
+    kw = {"verify_rubric": True, "categories": ["preferences"], "cache_dir": tmp_path / "c"}
+    first = client()
+    items, _ = run([cand(a, "preference", [2])], [a, b, f], first, **kw)
+    assert items and len(first.with_needle(RESPOND)) == 3
+    again = client()
+    items2, st = run([cand(a, "preference", [2])], [a, b, f], again, **kw)
+    assert items2 == items and not again.calls and st.model_calls == 0
+
+
+def _stale_world():
+    a, b, f = world()
+    later = make("later", ["I switched to aisle seats on long flights now.", "Noted."], day=5)
+    earlier = make("early", ["Window seats on long flights make me happy.", "Ok."], day=1)
+    unrelated = make("other", ["I bought a new trowel for gardening.", "Nice."], day=6)
+    return a, b, f, later, earlier, unrelated
+
+
+def _stale_run(verdict, *extra_cands, sessions=None):
+    a, b, f, later, earlier, unrelated = _stale_world()
+    client = all_categories_router(groups={"preferences": [{"indices": [0]}]}, **{STALE: verdict})
+    cands = [cand(a, "preference", [2]), *(c(later, earlier, unrelated) for c in extra_cands)]
+    items, st = run(
+        cands,
+        sessions or [a, b, f, later, earlier, unrelated],
+        client,
+        categories=["preferences"],
+    )
+    return items, st, client
+
+
+def test_stale_check_drops_an_item_a_later_conversation_contradicts() -> None:
+    def later_pref(later, earlier, unrelated):
+        return cand(later, "preference", [0], statement="Prefers aisle seats on long flights")
+
+    items, st, client = _stale_run("STALE", later_pref)
+    assert items == [] and st.dropped_stale == 1 and st.dropped_verification == 0
+    (prompt,) = client.with_needle(STALE)
+    assert "User: I prefer window seats on long flights." in prompt
+    assert "- Prefers aisle seats on long flights" in prompt
+    items, st, _ = _stale_run("Answer: CURRENT", later_pref)
+    assert len(items) == 1 and st.dropped_stale == 0
+    for unreadable in ("maybe", "", ModelClientError("down")):
+        items, st, _ = _stale_run(unreadable, later_pref)
+        assert len(items) == 1 and st.dropped_stale == 0
+
+
+def test_stale_check_only_sends_related_statements_from_later_conversations() -> None:
+    def earlier_pref(later, earlier, unrelated):
+        return cand(earlier, "user_fact", [0], statement="Likes window seats on long flights")
+
+    def unrelated_fact(later, earlier, unrelated):
+        return cand(unrelated, "user_fact", [0], statement="Bought a new trowel")
+
+    items, st, client = _stale_run("STALE", earlier_pref, unrelated_fact)
+    assert len(items) == 1 and st.dropped_stale == 0 and not client.with_needle(STALE)
+    items, st, client = _stale_run("STALE", sessions=None)
+    assert len(items) == 1 and not client.with_needle(STALE)
+
+
+def test_stale_check_is_skipped_without_verify_and_for_other_categories() -> None:
+    a, b, f, later, _, _ = _stale_world()
+    cands = [
+        cand(a, "assistant_fact", [1]),
+        cand(later, "assistant_fact", [0], statement="Recommends the Harborview clinic again"),
+    ]
+    client = all_categories_router(
+        groups={"assistant_facts": [{"indices": [0]}]}, **{STALE: "STALE"}
+    )
+    items, st = run(cands, [a, b, f, later], client, categories=["assistant_facts"])
+    assert items and st.dropped_stale == 0 and not client.with_needle(STALE)
+    client = all_categories_router(groups={"preferences": [{"indices": [0]}]}, **{STALE: "STALE"})
+    cands = [
+        cand(a, "preference", [2]),
+        cand(later, "preference", [0], statement="Prefers aisle seats on long flights"),
+    ]
+    items, st = run(cands, [a, b, f, later], client, categories=["preferences"], verify=False)
+    assert items and not client.with_needle(STALE)
 
 
 @pytest.mark.parametrize(
@@ -609,11 +761,11 @@ def test_evidence_must_be_said_by_the_speaker_the_category_expects(category, kin
         ("abstention", "exact", 1, "judge_abstention.txt", "verify_answer.txt"),
         ("changing_facts", "exact", 2, "judge_default.txt", "verify_answer.txt"),
         ("assistant_facts", "exact", 1, "judge_default.txt", "verify_answer.txt"),
-        ("preferences", "rubric", 1, "judge_rubric.txt", "verify_respond.txt"),
-        ("implicit_connections", "rubric", 2, "judge_rubric.txt", "verify_respond.txt"),
+        ("preferences", "rubric", 1, "judge_rubric_evidence.txt", "verify_respond.txt"),
+        ("implicit_connections", "rubric", 2, "judge_rubric_evidence.txt", "verify_respond.txt"),
         # an explicit grading wins over the category, the way convomem-arena reads it
-        ("user_facts", "rubric", 1, "judge_rubric.txt", "verify_respond.txt"),
-        ("abstention", "rubric", 1, "judge_rubric.txt", "verify_respond.txt"),
+        ("user_facts", "rubric", 1, "judge_rubric_evidence.txt", "verify_respond.txt"),
+        ("abstention", "rubric", 1, "judge_rubric_evidence.txt", "verify_respond.txt"),
         ("preferences", "exact", 1, "judge_default.txt", "verify_answer.txt"),
     ],
 )
@@ -824,7 +976,7 @@ def test_candidates_of_one_kind_do_not_leak_into_other_pools() -> None:
 
 
 def test_prompt_files_have_header_and_known_placeholders() -> None:
-    assert set(item_prompt_hashes()) == set(ITEM_PROMPT_FILES) and len(ITEM_PROMPT_FILES) == 19
+    assert set(item_prompt_hashes()) == set(ITEM_PROMPT_FILES) and len(ITEM_PROMPT_FILES) == 20
     for name in ITEM_PROMPT_FILES:
         raw = (_PROMPT_DIR / name).read_text(encoding="utf-8")
         assert PROMPT_DELIMITER in raw
@@ -841,13 +993,25 @@ def test_prompt_files_have_header_and_known_placeholders() -> None:
     assert "{conversations}" in _load("verify_answer.txt") and "{question}" in _load(
         "verify_answer.txt"
     )
-    for judge in ("default", "rubric", "user_facts_single", "user_facts_multi", "abstention"):
+    for judge in (
+        "default",
+        "rubric_evidence",
+        "user_facts_single",
+        "user_facts_multi",
+        "abstention",
+    ):
         text = _load(f"judge_{judge}.txt")
         assert "{question}" in text and "{response}" in text
     assert "{evidence}" in _load("judge_user_facts_single.txt") and "{evidence}" in _load(
         "judge_user_facts_multi.txt"
     )
-    assert "{answer}" in _load("judge_default.txt") and "{answer}" in _load("judge_rubric.txt")
+    assert "{answer}" in _load("judge_default.txt") and "{evidence}" in _load(
+        "judge_rubric_evidence.txt"
+    )
+    assert "{answer}" in _load("judge_rubric_evidence.txt") and "{style}" in _load(
+        "verify_respond.txt"
+    )
+    assert "{evidence}" in _load("check_stale.txt") and "{later}" in _load("check_stale.txt")
 
 
 def test_a_value_that_looks_like_a_placeholder_is_not_expanded() -> None:
