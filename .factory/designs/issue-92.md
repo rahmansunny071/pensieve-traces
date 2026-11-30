@@ -1,4 +1,6 @@
 # Design: Verify rubric-graded items with a respond-style prompt (#92)
+
+Since #136, the rubric check is opt-in, takes up to three tries and uses an evidence-aware judge; see `issue-136.md`.
 ## Problem
 `_verified` always asks the model to answer a question about the person. For `preferences` and `implicit_connections` the "question" is a request to the assistant, so good items can fail verification.
 ## Proposed approach

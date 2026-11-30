@@ -72,6 +72,7 @@ usage: pensieve-traces build convomem [-h] --out OUT --model MODEL
                                       [--api-key-env API_KEY_ENV]
                                       [--allow-remote-model] [--topics TOPICS]
                                       [--cache-dir CACHE_DIR]
+                                      [--verify-rubric]
                                       [--from {claude-code,claude-ai}]
                                       [--no-redact]
                                       input [input ...]
@@ -96,6 +97,9 @@ options:
   --cache-dir CACHE_DIR
                         model reply cache (default: <out>.cache, beside the
                         dataset)
+  --verify-rubric       also check preferences and implicit_connections items
+                        by replying to them (up to 3 tries, 2 failures drop
+                        the item); off by default
   --from {claude-code,claude-ai}
                         input source for every input (default: detected per
                         input)
